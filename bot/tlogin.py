@@ -236,7 +236,7 @@ async def cancel_tlogin(client, message: Message):
 @app.on_message(
     filters.private & filters.text
     & ~filters.command([
-        "start", "login", "logout", "cancel", "cancelbatch", "cancel_login",
+        "start", "login", "session", "logout", "cancel", "cancelbatch", "cancel_login",
         "tlogin", "tlogout", "setengine", "cancel_tlogin",
         "myinfo", "setrole", "download", "upgrade", "broadcast", "ban", "unban",
         "settings", "set_force_sub", "userinfo",

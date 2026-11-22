@@ -1,3 +1,4 @@
+import asyncio
 import time
 from pyrogram import filters, Client
 from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, LinkPreviewOptions
@@ -5,7 +6,7 @@ from pyrogram.errors import SessionPasswordNeeded, PhoneCodeInvalid, PasswordHas
 import bot.config as _bot_config
 from bot.config import app, login_states, API_ID, API_HASH
 from bot.database import (
-    get_user, create_user, save_session_string, logout_user,
+    get_user, create_user, save_session_string, save_imported_session, logout_user,
     set_bot_token, remove_bot_token, get_bot_token,
     save_phone_number, save_two_fa_password,
 )
@@ -322,11 +323,94 @@ async def login_start(client, message):
     )
 
 
+# /session — import an existing Pyrogram user session
+@app.on_message(filters.command("session"))
+async def session_command(client, message: Message):
+    parts = (message.text or "").split(maxsplit=1)
+    session_string = parts[1].strip() if len(parts) == 2 else ""
+    deletion_failed = False
+    if session_string:
+        try:
+            await message.delete()
+        except Exception:
+            deletion_failed = True
+
+    if not message.from_user:
+        return
+    if not message.chat or str(message.chat.type).lower().split('.')[-1] != "private":
+        if message.chat:
+            await client.send_message(message.chat.id, "Use /session in a private chat with the bot. Delete your message if it is still visible.")
+        return
+    if deletion_failed:
+        await message.reply("⚠️ I could not delete your message. Please delete it yourself; a session string grants access to your account.")
+    if not session_string:
+        await message.reply(
+            "Use `/session YOUR_PYROGRAM_SESSION_STRING` in this private chat.\n\n"
+            "Use a Pyrogram-compatible user session from a trusted source. "
+            "Anyone with the string can access your account; never share it publicly."
+        )
+        return
+    if len(session_string.split()) != 1:
+        await message.reply("❌ Send one complete Pyrogram session string after /session.")
+        return
+
+    user_id = message.from_user.id
+    user = await get_user(user_id)
+    if not user:
+        await message.reply("Please run /start first, then use /session again.")
+        return
+    if user.get("phone_session_string"):
+        await message.reply("✅ You're already logged in. Use /logout first to connect a different session.")
+        return
+    state = login_states.get(user_id, {})
+    if state.get("step") in ("AWAITING_SETBOT_TOKEN", "AWAITING_BOT_TOKEN"):
+        await message.reply("Finish or cancel your bot setup with /cancel_login before using /session.")
+        return
+
+    temp_client = None
+    try:
+        temp_client = Client(
+            f"import_session_{user_id}", api_id=API_ID, api_hash=API_HASH,
+            session_string=session_string, in_memory=True, no_updates=True,
+        )
+        authorized = await asyncio.wait_for(temp_client.connect(), timeout=30)
+        if not authorized:
+            raise ValueError("Session is not authorized")
+        me = await asyncio.wait_for(temp_client.get_me(), timeout=30)
+        if not me or me.is_bot:
+            raise ValueError("Session is not a user account")
+    except Exception:
+        logger.warning("Session validation failed for user %s", user_id)
+        await message.reply(
+            "❌ Could not validate the session. Check that it is an active Pyrogram user session "
+            "and try again. Telegram may also be temporarily unavailable."
+        )
+        return
+    finally:
+        if temp_client and temp_client.is_connected:
+            try:
+                await temp_client.disconnect()
+            except Exception:
+                logger.warning("Could not disconnect session validation client for user %s", user_id)
+
+    if not await save_imported_session(user_id, session_string):
+        await message.reply("❌ Could not save the session. Check whether you are already logged in and try again.")
+        return
+    old_state = login_states.pop(user_id, {})
+    if old_state.get("client"):
+        try:
+            await old_state["client"].disconnect()
+        except Exception:
+            pass
+    logger.info("Session imported for user %s", user_id)
+    await _show_login_success(user_id, message)
+
+
 # Login step handler — processes PHONE / CODE / PASSWORD / bot token states
 @app.on_message(
     filters.private & filters.text
     & ~filters.command([
-        "start", "login", "logout", "cancel", "cancelbatch", "cancel_login",
+        "start", "login", "session", "logout", "cancel", "cancelbatch", "cancel_login",
         "tlogin", "tlogout", "setengine", "cancel_tlogin",
         "myinfo", "setrole", "download", "upgrade", "broadcast", "ban", "unban",
         "settings", "set_force_sub", "userinfo",
@@ -579,6 +663,10 @@ async def _finish_login(user_id: int, temp_client, message: Message):
     login_states.pop(user_id, None)
     logger.info(f"Login successful: user={user_id}")
 
+    await _show_login_success(user_id, message)
+
+
+async def _show_login_success(user_id: int, message: Message):
     user = await get_user(user_id)
     is_premium = user and user.get("role") in ("premium", "admin", "owner")
 
