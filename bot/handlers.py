@@ -2055,6 +2055,7 @@ async def help_command(client, message):
 
             "👤 **Account**\n"
             "/login — connect your Telegram account (needed for private links)\n"
+            "/session `<session_string>` — connect using a Pyrogram session\n"
             "/logout — disconnect your account\n\n"
 
             "🤖 **Upload Bot**\n"
@@ -2096,6 +2097,7 @@ async def help_command(client, message):
 
             "👤 **Account**\n"
             "/login — connect your Telegram account\n"
+            "/session `<session_string>` — connect using a Pyrogram session\n"
             "/logout — disconnect your account\n\n"
 
             "📊 **Quota**\n"
