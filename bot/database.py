@@ -226,8 +226,8 @@ async def save_session_string(user_id, session_string):
         logger.error(f"Error saving session for {user_id}: {e}")
 
 
-async def save_imported_session(user_id, session_string) -> bool:
-    """Save a verified session without replacing an existing account session."""
+async def save_qr_session(user_id, session_string) -> bool:
+    """Save a QR login only if the user has no existing connected account."""
     try:
         async with pool.acquire() as conn:
             result = await conn.execute(
@@ -238,7 +238,7 @@ async def save_imported_session(user_id, session_string) -> bool:
             )
         return result == "UPDATE 1"
     except Exception:
-        logger.error("Could not save imported session for user %s", user_id)
+        logger.error("Could not save QR session for user %s", user_id)
         return False
 
 
