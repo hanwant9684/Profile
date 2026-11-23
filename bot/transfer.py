@@ -452,7 +452,7 @@ async def _send_by_ext(
         )
     elif ext == ".gif":
         return await client.send_animation(chat_id, path, **kw)
-    elif ext in (".mp3", ".m4a", ".flac") or (ext == ".wav" and not wav_part):
+    elif ext in (".mp3", ".m4a", ".flac", ".wav") and not (ext == ".wav" and wav_part):
         return await client.send_audio(
             chat_id, path,
             thumb=thumb, duration=duration, file_name=file_name,
