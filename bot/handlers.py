@@ -200,26 +200,6 @@ async def _cleanup_loop():
                 except Exception:
                     pass
 
-        expired_logins = [
-            uid for uid, state in list(login_states.items())
-            if state.get("step") not in ("CODE", "CODE_VERIFYING", "QR", "QR_PASSWORD", "QR_VERIFYING")
-            and now - state.get("timestamp", 0) > 300
-        ]
-        for uid in expired_logins:
-            state = login_states.pop(uid, None)
-            if state and "client" in state:
-                try:
-                    await state["client"].disconnect()
-                except Exception:
-                    pass
-            try:
-                if state and state.get("step") == "AWAITING_SETBOT_TOKEN":
-                    await app.send_message(uid, "⚠️ /setbot session expired. Run /setbot again when ready.")
-                else:
-                    await app.send_message(uid, "⚠️ Login session expired due to inactivity. Run /login again.")
-            except Exception:
-                pass
-
         from bot.config import user_bots, user_bots_last_used
         from bot.transfer import stop_user_bot
         stale_bots = [
