@@ -34,7 +34,7 @@ class WavUploadTests(unittest.IsolatedAsyncioTestCase):
                 return "sent"
             client = SimpleNamespace(send_audio=AsyncMock(side_effect=send_audio), send_document=AsyncMock())
             result = await transfer.upload_media(client, 99, str(path), caption="hello",
-                                                 file_name="song.WAV", force_document=True)
+                                                 file_name="song.WAV", duration=2, force_document=True)
             self.assertEqual(result, "sent")
             self.assertEqual(captured[0][1], original)
             self.assertEqual(captured[0][2]["duration"], 2)
@@ -90,10 +90,6 @@ class WavUploadTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(audio.duration, 2)
             self.assertEqual(name.file_name, "original.wav")
 
-    async def test_detect_mime_even_without_wav_filename(self):
-        media = SimpleNamespace(file_name="data.bin", mime_type="audio/wav")
-        self.assertTrue(transfer.is_wav_media(SimpleNamespace(document=media)))
-        self.assertFalse(transfer.is_wav_media(SimpleNamespace(document=SimpleNamespace(file_name="a.mp3", mime_type="audio/mpeg"))))
 
 
 class WavRoutingTests(unittest.IsolatedAsyncioTestCase):
@@ -115,7 +111,7 @@ class WavRoutingTests(unittest.IsolatedAsyncioTestCase):
         async def download(media, file_name, **kwargs):
             target = pathlib.Path(file_name)
             if str(file_name).endswith("/"):
-                target = target / "sample.mp3"
+                target = target / (getattr(getattr(media, "document", None), "file_name", None) or "sample.mp3")
             target.write_bytes(self.wav_contents)
             return str(target)
         self.client = SimpleNamespace(
@@ -146,15 +142,11 @@ class WavRoutingTests(unittest.IsolatedAsyncioTestCase):
             status_msg_override=self.status, skip_quota=True, user_override=self.user,
         )
 
-    async def test_public_wav_document_is_reuploaded_as_audio(self):
+    async def test_public_wav_document_uses_direct_copy(self):
         result = await self.run_public()
         self.assertIs(result, self.wav_message)
-        self.client.copy_message.assert_not_awaited()
-        self.client.download_media.assert_awaited_once()
-        self.client.send_audio.assert_awaited_once()
-        self.client.send_document.assert_not_awaited()
-        self.assertEqual(self.client.send_audio.await_args.kwargs["file_name"], "audio.WAV")
-        self.assertEqual(self.client.send_audio.await_args.kwargs["duration"], 2)
+        self.client.copy_message.assert_awaited_once()
+        self.client.download_media.assert_not_awaited()
 
     async def test_private_wav_uses_user_session_and_audio_upload(self):
         self.user["phone_session_string"] = "synthetic"
@@ -168,15 +160,6 @@ class WavRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.client.send_audio.assert_awaited_once()
         self.client.send_document.assert_not_awaited()
 
-    async def test_wav_without_filename_uses_its_mime_type(self):
-        self.wav_message.document.file_name = None
-        self.wav_message.document.mime_type = "audio/wav"
-        result = await self.run_public()
-        self.assertIs(result, self.wav_message)
-        self.client.copy_message.assert_not_awaited()
-        self.client.send_audio.assert_awaited_once()
-        requested = self.client.download_media.await_args.kwargs["file_name"]
-        self.assertTrue(requested.endswith(".wav"))
 
     async def test_public_non_wav_keeps_direct_copy(self):
         self.wav_message.document.file_name = "file.pdf"
@@ -186,7 +169,7 @@ class WavRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.client.copy_message.assert_awaited_once()
         self.client.download_media.assert_not_awaited()
 
-    async def test_public_album_containing_wav_uses_audio_media(self):
+    async def test_public_album_containing_wav_uses_direct_copy(self):
         self.wav_message.media_group_id = "group"
         second = SimpleNamespace(
             id=13, media=enums.MessageMediaType.AUDIO, media_group_id="group", caption="",
@@ -196,30 +179,12 @@ class WavRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.client.get_media_group.return_value = [self.wav_message, second]
         result = await self.run_public()
         self.assertIs(result, self.wav_message)
-        self.client.copy_media_group.assert_not_awaited()
-        media = self.client.send_media_group.await_args.args[1]
-        self.assertEqual(len(media), 2)
-        self.assertTrue(all(isinstance(item, InputMediaAudio) for item in media))
-        self.assertEqual(media[0].duration, 2)
-        self.assertEqual(media[0].file_name, "audio.WAV")
+        self.client.copy_media_group.assert_awaited_once()
+        self.client.download_media.assert_not_awaited()
 
-    async def test_large_public_wav_parts_are_documents(self):
-        pieces = []
-        async def send_document(_chat_id, path, **_kwargs):
-            pieces.append(pathlib.Path(path).read_bytes())
-            return object()
-        self.client.send_document.side_effect = send_document
-        with patch.object(handlers, "BOT_MAX_FILE_SIZE", 10000), \
-             patch.object(handlers, "PART_SAFE_SIZE", 10000), \
-             patch.object(handlers, "check_user_premium", AsyncMock(return_value=False)):
-            result = await self.run_public()
-        self.assertIs(result, self.wav_message)
-        self.assertGreater(len(pieces), 1)
-        self.assertEqual(b"".join(pieces), self.wav_contents)
-        self.client.send_audio.assert_not_awaited()
 
     async def test_telethon_download_keeps_original_wav_and_uploads_audio(self):
-        file = SimpleNamespace(name="source.wav", ext=".bin", mime_type="audio/x-wav", size=len(self.wav_contents),
+        file = SimpleNamespace(name="source.wav", ext=".wav", mime_type="audio/x-wav", size=len(self.wav_contents),
                                duration=0, width=0, height=0, performer="", title="")
         tl_message = SimpleNamespace(
             id=12, file=file, document=SimpleNamespace(mime_type="audio/x-wav", thumbs=None),
@@ -245,12 +210,12 @@ class WavRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(download.await_args.args[2].endswith(".wav"))
         self.client.send_audio.assert_awaited_once()
         self.assertEqual(self.client.send_audio.await_args.kwargs["file_name"], "source.wav")
-        self.assertEqual(self.client.send_audio.await_args.kwargs["duration"], 2)
+        self.assertEqual(self.client.send_audio.await_args.kwargs["duration"], 0)
         self.client.send_document.assert_not_awaited()
 
     async def test_telethon_album_sends_wav_as_audio(self):
         def media(mid, name):
-            file = SimpleNamespace(name=name, ext=".bin", mime_type="audio/x-wav", size=len(self.wav_contents),
+            file = SimpleNamespace(name=name, ext=".wav", mime_type="audio/x-wav", size=len(self.wav_contents),
                                    duration=0, width=0, height=0, performer="", title="")
             return SimpleNamespace(
                 id=mid, file=file, document=SimpleNamespace(mime_type="audio/x-wav"),
@@ -274,8 +239,8 @@ class WavRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(result, first)
         media = self.client.send_media_group.await_args.args[1]
         self.assertTrue(all(isinstance(item, InputMediaAudio) for item in media))
-        self.assertEqual([item.file_name for item in media], ["one.wav", "two.wav"])
-        self.assertEqual([item.duration for item in media], [2, 2])
+        self.assertEqual([item.file_name for item in media], [None, None])
+        self.assertEqual([item.duration for item in media], [0, 0])
 
     async def test_telethon_large_wav_parts_are_documents(self):
         file = SimpleNamespace(name="source.wav", ext=".wav", mime_type="audio/x-wav",

@@ -2,8 +2,6 @@ import os
 import re
 import asyncio
 import logging
-import wave
-from uuid import uuid4
 from pyrogram import Client, StopTransmission
 from pyrogram.errors.exceptions.bad_request_400 import (
     PhotoExtInvalid,
@@ -166,21 +164,6 @@ async def get_media_info(path: str) -> tuple[int, int, int]:
     return await loop.run_in_executor(None, _parse_media_info_sync, path)
 
 
-def _wav_duration_sync(path: str) -> int:
-    try:
-        with wave.open(path, "rb") as audio:
-            return int(audio.getnframes() / audio.getframerate())
-    except (OSError, EOFError, ValueError, ZeroDivisionError, wave.Error):
-        return 0
-
-
-async def get_wav_duration(path: str) -> int:
-    duration = await asyncio.get_running_loop().run_in_executor(None, _wav_duration_sync, path)
-    if duration:
-        return duration
-    return (await get_media_info(path))[0]
-
-
 def _parse_audio_tags_sync(path: str) -> tuple[str, str]:
     try:
         from pymediainfo import MediaInfo
@@ -265,20 +248,6 @@ _SPLIT_BUFFER = 16 * 1024 * 1024  # 16 MB read buffer — avoids loading GB into
 
 _VIDEO_EXTS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".ts", ".flv"}
 _MP4_EXTS   = {".mp4", ".mov", ".m4v"}
-_WAV_MIME_TYPES = {"audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave"}
-
-
-def is_wav_media(message) -> bool:
-    """Recognize WAV sources by their original name or Telegram MIME type."""
-    for attr in ("document", "audio", "file"):
-        media = getattr(message, attr, None)
-        if not media:
-            continue
-        name = getattr(media, "file_name", None) or getattr(media, "name", None) or ""
-        mime_type = getattr(media, "mime_type", None) or ""
-        if os.path.splitext(name)[1].lower() == ".wav" or mime_type.lower() in _WAV_MIME_TYPES:
-            return True
-    return False
 
 
 def _split_file_sync(path: str, part_size: int) -> list:
@@ -402,13 +371,11 @@ async def download_media(client, message, progress=None, progress_args=()):
     Download media from a Telegram message to the downloads/ folder.
     Returns the local file path on success, raises on unrecoverable error.
     """
-    # Give WAV downloads a unique extension even when Telegram supplied only MIME metadata.
-    file_name = f"downloads/{uuid4().hex}.wav" if is_wav_media(message) else "downloads/"
     for attempt in range(3):
         try:
             path = await client.download_media(
                 message,
-                file_name=file_name,
+                file_name="downloads/",
                 progress=progress,
                 progress_args=progress_args,
             )
@@ -497,8 +464,6 @@ async def upload_media(
     """
     safe_cap = truncate_caption(caption)
     ext = os.path.splitext(path)[1].lower()
-    if ext == ".wav" and not wav_part and not duration:
-        duration = await get_wav_duration(path)
     kw = dict(caption=safe_cap, progress=progress, progress_args=progress_args)
 
     _NO_RETRY_CODES = (
