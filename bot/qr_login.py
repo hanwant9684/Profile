@@ -20,10 +20,10 @@ from bot.login import _cancel_state, _show_login_success
 QR_TIMEOUT = 300
 QR_INSTRUCTIONS = (
     "🔐 **Confirm login in Telegram**\n\n"
-    "1. Open your telegram account on a second phone, computer, tablet\n"
-    "2. On your second phone or computer Go to Settings → Devices → "
-    "Add Device.\n"
-    "3. Scan the this qr code and confirm the login. The code refreshes automatically.\n\n"
+    "1. Open this bot on a computer, tablet or second phone to display the QR code.\n"
+    "2. On your already logged-in phone, open Telegram → Settings → Devices → "
+    "Link Desktop Device.\n"
+    "3. Scan the code and confirm the login. The code refreshes automatically.\n\n"
     "Keep this code private. Use /cancel_login to cancel."
 )
 

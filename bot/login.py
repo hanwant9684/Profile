@@ -2,7 +2,11 @@ import asyncio
 import time
 from pyrogram import filters, Client
 from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, LinkPreviewOptions
-from pyrogram.errors import SessionPasswordNeeded, PhoneCodeInvalid, PasswordHashInvalid
+from pyrogram.errors import (
+    SessionPasswordNeeded, PhoneCodeInvalid, PasswordHashInvalid,
+    AccessTokenExpired, AccessTokenInvalid, FloodWait, InternalServerError,
+    ServiceUnavailable,
+)
 import bot.config as _bot_config
 from bot.config import app, login_states, API_ID, API_HASH
 from bot.database import (
@@ -13,6 +17,22 @@ from bot.database import (
 from bot.transfer import validate_bot_token, stop_user_bot
 from bot.logger import logger
 from bot.link_utils import TG_LINK_HOST_RE
+
+
+def _bot_token_validation_error(error):
+    """Explain verification failures without exposing the submitted token."""
+    if isinstance(error, (AccessTokenInvalid, AccessTokenExpired)):
+        return "❌ Telegram rejected this bot token. Copy the full token from @BotFather and try again."
+    if isinstance(error, FloodWait):
+        return f"⏳ Telegram asked the bot to wait {error.value} seconds. Please wait, then send the token again."
+    if isinstance(error, (InternalServerError, ServiceUnavailable)):
+        return (
+            "⚠️ Telegram could not complete bot authorization. This error does not mean your token is invalid. "
+            "Please wait and send the token again."
+        )
+    if isinstance(error, (OSError, TimeoutError)):
+        return "⚠️ A network error occurred or token verification timed out. Please wait and send the token again."
+    return "⚠️ Could not verify the token. Please try again later or contact the bot owner."
 
 
 async def _cancel_state(state):
@@ -102,11 +122,9 @@ async def start(client, message):
             elif has_bot:
                 status_line = "🤖 Bot set · ⚠️ Connect account for private links"
             elif logged_in:
-                status_line = "🔐 Account connected · ⚠️ Set up your bot for private links"
+                status_line = "🔐 Account connected · private links enabled"
             else:
-                status_line = "⚠️ Set up your bot and connect account for private links"
-            if not has_bot:
-                buttons.append([InlineKeyboardButton("🤖 Set Up Upload Bot", callback_data="onboard_setbot")])
+                status_line = "⚠️ Connect your account for private links"
             if not logged_in:
                 buttons.append([InlineKeyboardButton("🔐 Connect Account", callback_data="onboard_login")])
         else:
@@ -125,7 +143,7 @@ async def start(client, message):
             contact_buttons.append(InlineKeyboardButton("💬 Support Bot", url=_bot_config.SUPPORT_CHAT_LINK))
         if contact_buttons:
             buttons.append(contact_buttons)
-        needs_setup = is_premium and not (has_bot and logged_in)
+        needs_setup = is_premium and not logged_in
 
         try:
             await message.reply(
@@ -171,7 +189,7 @@ async def onboard_skip_bot(client, callback_query):
     try:
         await callback_query.message.edit_text(
             "✅ **You're all set!**\n\n"
-            "Send any public `t.me` link and the file will be delivered here.\n\n"
+            "Send a public `t.me` link and the file will be delivered here.\n\n"
             "🔒 **For private or restricted links**, use /login to connect your account."
         )
     except Exception as e:
@@ -266,9 +284,8 @@ async def onboard_setbot(client, callback_query):
     login_states[user_id] = {"step": "AWAITING_BOT_TOKEN", "timestamp": time.time()}
     try:
         await callback_query.message.edit_text(
-            "🤖 **Set Up Your Upload Bot** _(for private links)_\n\n"
-            "This is only needed for **private or restricted** links.\n"
-            "Public links are already delivered here by the main bot.\n\n"
+            "🤖 **Set Up Your Bot**\n\n"
+            "Public links and file uploads currently use the main bot.\n\n"
             "1. Open @BotFather → `/newbot`\n"
             "2. Choose a name and username\n"
             "3. Copy the token and paste it here\n\n"
@@ -428,9 +445,9 @@ async def handle_login_steps(client, message: Message):
         try:
             me = await validate_bot_token(token)
         except Exception as e:
+            logger.warning("Bot token verification failed for user %s: %s", user_id, type(e).__name__)
             await status.edit_text(
-                f"❌ **Invalid token.** Telegram rejected it:\n`{e}`\n\n"
-                "Copy the full token from @BotFather and try again, or send /cancel_login to cancel."
+                _bot_token_validation_error(e) + "\n\nSend /cancel_login to cancel."
             )
             return
 
@@ -462,9 +479,9 @@ async def handle_login_steps(client, message: Message):
         try:
             me = await validate_bot_token(token)
         except Exception as e:
+            logger.warning("Bot token verification failed during onboarding for user %s: %s", user_id, type(e).__name__)
             await status.edit_text(
-                f"❌ **Invalid token.** Telegram rejected it:\n`{e}`\n\n"
-                "Copy the full token from @BotFather and try again, or tap Skip.",
+                _bot_token_validation_error(e) + "\n\nOr tap Skip for now.",
                 reply_markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton("⏭ Skip for now", callback_data="onboard_skip_bot")]
                 ])
@@ -666,28 +683,9 @@ async def _finish_login(user_id: int, temp_client, message: Message):
 
 
 async def _show_login_success(user_id: int, message: Message):
-    user = await get_user(user_id)
-    is_premium = user and user.get("role") in ("premium", "admin", "owner")
-
-    existing_token = await get_bot_token(user_id)
-    if existing_token or not is_premium:
-        await message.reply(
-            "✅ **Account connected!**\n\n"
-            "🚀 You're all set! Send any Telegram link to start downloading."
-        )
-        return
-
-    login_states[user_id] = {"step": "AWAITING_BOT_TOKEN", "timestamp": time.time()}
     await message.reply(
         "✅ **Account connected!**\n\n"
-        "One more step: register your upload bot.\n"
-        "This is required for downloading private / restricted links.\n\n"
-        "1. Open @BotFather → `/newbot`\n"
-        "2. Copy the token (e.g. `123456789:AABbCc...`)\n"
-        "3. Paste it here",
-        reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("⏭ Skip for now", callback_data="onboard_skip_bot")]
-        ])
+        "🚀 You're all set! Send any Telegram link to start downloading."
     )
 
 
@@ -774,7 +772,7 @@ async def rembot_command(client, message: Message):
     logger.info(f"Bot removed via /rembot: user={user_id}")
     await message.reply(
         "✅ Upload bot removed.\n\n"
-        "You won't be able to download anything until you run /setbot again."
+        "Public links and file uploads currently use the main bot."
     )
 
 
