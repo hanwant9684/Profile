@@ -14,7 +14,6 @@ from pyrogram.types import Message, LinkPreviewOptions
 
 from bot.config import app, API_ID, API_HASH, telethon_login_states, telethon_clients, telethon_clients_last_used
 from bot.link_utils import TG_LINK_HOST_RE
-from bot.login import _cancel_state
 from bot.database import (
     get_user,
     save_telethon_session,
@@ -79,13 +78,16 @@ async def tlogin_start(client, message: Message):
         )
         return
 
-    old_state = telethon_login_states.get(user_id)
-    state = {"step": "PHONE", "timestamp": time.time()}
-    telethon_login_states[user_id] = state
-    if old_state:
-        await _cancel_state(old_state)
-    if telethon_login_states.get(user_id) is not state:
-        return
+    if user_id in telethon_login_states:
+        state = telethon_login_states[user_id]
+        if "client" in state:
+            try:
+                await state["client"].disconnect()
+            except Exception:
+                pass
+        telethon_login_states.pop(user_id, None)
+
+    telethon_login_states[user_id] = {"step": "PHONE", "timestamp": time.time()}
     await message.reply(
         "📱 **Telethon Login — Phone Number**\n\n"
         "Send your phone number in international format:\n"
@@ -221,7 +223,11 @@ async def cancel_tlogin(client, message: Message):
     user_id = message.from_user.id
     if user_id in telethon_login_states:
         state = telethon_login_states.pop(user_id, {})
-        await _cancel_state(state)
+        if "client" in state:
+            try:
+                await state["client"].disconnect()
+            except Exception:
+                pass
         await message.reply("✅ Telethon login cancelled.")
     else:
         await message.reply("No active Telethon login to cancel.")
@@ -259,13 +265,10 @@ async def handle_tlogin_steps(client, message: Message):
                 await message.reply("❌ Invalid format. Use international format: `+1234567890`")
                 return
 
-            state["step"] = "PHONE_CONNECTING"
             try:
                 await message.delete()
             except Exception:
                 pass
-            if telethon_login_states.get(user_id) is not state:
-                return
 
             from telethon import TelegramClient
             from telethon.sessions import StringSession
@@ -276,19 +279,13 @@ async def handle_tlogin_steps(client, message: Message):
                 str(API_HASH),
                 connection_retries=3,
             )
-            state["client"] = tl_client
             await tl_client.connect()
-            if telethon_login_states.get(user_id) is not state:
-                await _cancel_state(state)
-                return
             sent = await tl_client.send_code_request(phone)
-            if telethon_login_states.get(user_id) is not state:
-                await _cancel_state(state)
-                return
+
+            state["client"] = tl_client
             state["phone"] = phone
             state["phone_code_hash"] = sent.phone_code_hash
             state["step"] = "CODE"
-            state["timestamp"] = time.time()
 
             await message.reply(
                 "📩 **Verification Code**\n\n"
@@ -297,7 +294,6 @@ async def handle_tlogin_steps(client, message: Message):
             )
 
         elif step == "CODE":
-            state["step"] = "CODE_VERIFYING"
             code = message.text.replace("-", "").replace(" ", "").strip()
             tl_client = state["client"]
 
@@ -310,19 +306,15 @@ async def handle_tlogin_steps(client, message: Message):
                 from telethon import errors as tl_errors
                 await tl_client.sign_in(state["phone"], code=code, phone_code_hash=state["phone_code_hash"])
             except Exception as e:
-                if telethon_login_states.get(user_id) is not state:
-                    return
                 err_str = str(e)
                 if "SessionPasswordNeededError" in type(e).__name__ or "password" in err_str.lower():
                     state["step"] = "PASSWORD"
-                    state["timestamp"] = time.time()
                     await message.reply(
                         "🔒 **Two-Step Verification**\n\n"
                         "Your account has a cloud password. Send it now."
                     )
                     return
                 elif "PhoneCodeInvalidError" in type(e).__name__ or "PHONE_CODE_INVALID" in err_str:
-                    state["step"] = "CODE"
                     await message.reply("❌ Invalid code. Check and try again.")
                     return
                 elif "PhoneCodeExpiredError" in type(e).__name__ or "PHONE_CODE_EXPIRED" in err_str:
@@ -331,8 +323,7 @@ async def handle_tlogin_steps(client, message: Message):
                         await tl_client.disconnect()
                     except Exception:
                         pass
-                    if telethon_login_states.get(user_id) is state:
-                        telethon_login_states.pop(user_id, None)
+                    telethon_login_states.pop(user_id, None)
                     return
                 else:
                     logger.error(f"Telethon CODE step error for {user_id}: {e}")
@@ -341,15 +332,12 @@ async def handle_tlogin_steps(client, message: Message):
                         await tl_client.disconnect()
                     except Exception:
                         pass
-                    if telethon_login_states.get(user_id) is state:
-                        telethon_login_states.pop(user_id, None)
+                    telethon_login_states.pop(user_id, None)
                     return
 
-            if telethon_login_states.get(user_id) is state:
-                await _finish_tlogin(user_id, tl_client, message, state)
+            await _finish_tlogin(user_id, tl_client, message)
 
         elif step == "PASSWORD":
-            state["step"] = "PASSWORD_VERIFYING"
             password = message.text.strip()
             tl_client = state["client"]
 
@@ -361,8 +349,6 @@ async def handle_tlogin_steps(client, message: Message):
             try:
                 await tl_client.sign_in(password=password)
             except Exception as e:
-                if telethon_login_states.get(user_id) is not state:
-                    return
                 err_str = str(e)
                 if "PasswordHashInvalidError" in type(e).__name__ or "PASSWORD_HASH_INVALID" in err_str:
                     await message.reply("❌ Wrong password. Use /tlogin to try again.")
@@ -373,25 +359,23 @@ async def handle_tlogin_steps(client, message: Message):
                     await tl_client.disconnect()
                 except Exception:
                     pass
-                if telethon_login_states.get(user_id) is state:
-                    telethon_login_states.pop(user_id, None)
+                telethon_login_states.pop(user_id, None)
                 return
 
-            if telethon_login_states.get(user_id) is state:
-                await _finish_tlogin(user_id, tl_client, message, state)
+            await _finish_tlogin(user_id, tl_client, message)
 
     except Exception as e:
-        if telethon_login_states.get(user_id) is not state:
-            await _cancel_state(state)
-            return
         logger.error(f"handle_tlogin_steps error user={user_id}: {e}")
         await message.reply("An error occurred during Telethon login. Use /tlogin to try again.")
-        if telethon_login_states.get(user_id) is state:
-            telethon_login_states.pop(user_id, None)
-        await _cancel_state(state)
+        state = telethon_login_states.pop(user_id, {})
+        if "client" in state:
+            try:
+                await state["client"].disconnect()
+            except Exception:
+                pass
 
 
-async def _finish_tlogin(user_id: int, tl_client, message: Message, state):
+async def _finish_tlogin(user_id: int, tl_client, message: Message):
     """Export session string, save to DB, disconnect the temp client."""
     try:
         session_string = tl_client.session.save()
@@ -402,8 +386,6 @@ async def _finish_tlogin(user_id: int, tl_client, message: Message, state):
             await tl_client.disconnect()
         except Exception:
             pass
-        if telethon_login_states.get(user_id) is not state:
-            return
         telethon_login_states.pop(user_id, None)
 
     current_engine = await get_download_engine(user_id)

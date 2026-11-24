@@ -200,6 +200,26 @@ async def _cleanup_loop():
                 except Exception:
                     pass
 
+        expired_logins = [
+            uid for uid, state in list(login_states.items())
+            if state.get("step") not in ("CODE", "CODE_VERIFYING", "QR", "QR_PASSWORD", "QR_VERIFYING")
+            and now - state.get("timestamp", 0) > 300
+        ]
+        for uid in expired_logins:
+            state = login_states.pop(uid, None)
+            if state and "client" in state:
+                try:
+                    await state["client"].disconnect()
+                except Exception:
+                    pass
+            try:
+                if state and state.get("step") == "AWAITING_SETBOT_TOKEN":
+                    await app.send_message(uid, "⚠️ /setbot session expired. Run /setbot again when ready.")
+                else:
+                    await app.send_message(uid, "⚠️ Login session expired due to inactivity. Run /login again.")
+            except Exception:
+                pass
+
         from bot.config import user_bots, user_bots_last_used
         from bot.transfer import stop_user_bot
         stale_bots = [
@@ -691,7 +711,7 @@ async def _handle_telethon_download(
                         duration=dur, width=w, height=h,
                         supports_streaming=True,
                     ))
-                elif ext in (".mp3", ".m4a", ".flac", ".wav"):
+                elif ext in (".mp3", ".m4a", ".flac"):
                     dur = int(getattr(m.file, "duration", 0) or 0)
                     perf = getattr(m.file, "performer", "") or ""
                     tit = getattr(m.file, "title", "") or ""
@@ -893,7 +913,6 @@ async def _handle_telethon_download(
                         "path": part_path, "caption": part_cap,
                         "file_name": part_fn, "progress_args": (status, f"📤 Uploading part {i}/{total_parts}"),
                         "duration": p_dur, "width": p_w, "height": p_h, "thumb": None,
-                        "wav_part": True,
                     }
                     await update_status(status, f"📤 Uploading part {i}/{total_parts}...")
 
@@ -1624,7 +1643,7 @@ async def download_handler(
                             duration=dur, width=w, height=h,
                             supports_streaming=True,
                         ))
-                    elif ext in (".mp3", ".m4a", ".flac", ".wav"):
+                    elif ext in (".mp3", ".m4a", ".flac"):
                         dur       = getattr(getattr(m, "audio", None), "duration",  0)  or 0
                         performer = getattr(getattr(m, "audio", None), "performer", "") or ""
                         atitle    = getattr(getattr(m, "audio", None), "title",     "") or ""
@@ -1837,7 +1856,6 @@ async def download_handler(
                                     "width":         p_w,
                                     "height":        p_h,
                                     "thumb":         part_thumb,
-                                    "wav_part":      True,
                                 }
                                 await update_status(status, f"📤 Uploading part {i}/{total_parts}...")
 

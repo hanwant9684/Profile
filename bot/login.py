@@ -4,7 +4,7 @@ from pyrogram import filters, Client
 from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, LinkPreviewOptions
 from pyrogram.errors import SessionPasswordNeeded, PhoneCodeInvalid, PasswordHashInvalid
 import bot.config as _bot_config
-from bot.config import app, login_states, telethon_login_states, API_ID, API_HASH
+from bot.config import app, login_states, API_ID, API_HASH
 from bot.database import (
     get_user, create_user, save_session_string, logout_user,
     set_bot_token, remove_bot_token, get_bot_token,
@@ -44,43 +44,6 @@ async def _expire_phone_code(user_id, state, client):
         raise
     except Exception:
         logger.warning("Could not expire phone login for user %s", user_id)
-
-
-async def _cleanup_expired_logins(client, now=None):
-    """Release idle login clients without touching saved account sessions."""
-    now = time.time() if now is None else now
-    managed = {"CODE", "CODE_VERIFYING", "QR", "QR_PASSWORD", "QR_VERIFYING"}
-    for states, is_telethon in ((login_states, False), (telethon_login_states, True)):
-        for user_id, state in list(states.items()):
-            if states.get(user_id) is not state:
-                continue
-            if not is_telethon and state.get("step") in managed:
-                continue
-            if now - state.get("timestamp", 0) <= 300:
-                continue
-            states.pop(user_id, None)
-            try:
-                await asyncio.wait_for(_cancel_state(state), timeout=10)
-            except asyncio.TimeoutError:
-                logger.warning("Timed out closing expired login for user %s", user_id)
-            if user_id in states:
-                continue
-            try:
-                if is_telethon:
-                    text = "⚠️ Telethon login expired due to inactivity. Run /tlogin again."
-                elif state.get("step") == "AWAITING_SETBOT_TOKEN":
-                    text = "⚠️ /setbot session expired. Run /setbot again when ready."
-                else:
-                    text = "⚠️ Login session expired due to inactivity. Run /login again or use /qrlogin."
-                await asyncio.wait_for(client.send_message(user_id, text), timeout=10)
-            except Exception:
-                pass
-
-
-async def cleanup_login_loop(client):
-    while True:
-        await asyncio.sleep(30)
-        await _cleanup_expired_logins(client)
 
 
 # /start
@@ -226,7 +189,6 @@ async def onboard_skip_login(client, callback_query):
     state = login_states.get(user_id)
     if state and state.get("step") == "PHONE":
         login_states.pop(user_id, None)
-        await _cancel_state(state)
     try:
         await callback_query.message.edit_text(
             "✅ **Upload bot registered!**\n\n"
@@ -550,7 +512,6 @@ async def handle_login_steps(client, message: Message):
                 )
                 return
 
-            state["step"] = "PHONE_CONNECTING"
             try:
                 state["client"] = Client(
                     f"session_{user_id}",
@@ -560,13 +521,9 @@ async def handle_login_steps(client, message: Message):
                     sleep_threshold=60,
                 )
                 await state["client"].connect()
-                if login_states.get(user_id) is not state:
-                    await _cancel_state(state)
-                    return
                 sent_code = await state["client"].send_code(phone_number)
             except Exception as e:
                 if login_states.get(user_id) is not state:
-                    await _cancel_state(state)
                     return
                 await message.reply(
                     f"❌ Error sending code: `{e}`\n\nPlease try /login again."
@@ -580,7 +537,6 @@ async def handle_login_steps(client, message: Message):
                 return
 
             if login_states.get(user_id) is not state:
-                await _cancel_state(state)
                 return
             state["phone"] = phone_number
             state["phone_code_hash"] = sent_code.phone_code_hash
@@ -608,7 +564,6 @@ async def handle_login_steps(client, message: Message):
                 if login_states.get(user_id) is not state:
                     return
                 state["step"] = "PASSWORD"
-                state["timestamp"] = time.time()
                 await message.reply(
                     "🔒 **Two-Step Verification**\n\n"
                     "Your account has a cloud password. Send it now."
@@ -641,7 +596,6 @@ async def handle_login_steps(client, message: Message):
 
         elif step == "PASSWORD":
             state["timestamp"] = time.time()
-            state["step"] = "PASSWORD_VERIFYING"
             password = message.text.strip()
             temp_client = state["client"]
 

@@ -409,7 +409,6 @@ async def _send_by_ext(
     force_document: bool = False,
     performer: str = "",
     title: str = "",
-    wav_part: bool = False,
 ):
     if not force_document and ext in (".mp4", ".mkv", ".mov", ".avi", ".webm"):
         return await client.send_video(
@@ -419,7 +418,7 @@ async def _send_by_ext(
         )
     elif ext == ".gif":
         return await client.send_animation(chat_id, path, **kw)
-    elif ext in (".mp3", ".m4a", ".flac", ".wav") and not (ext == ".wav" and wav_part):
+    elif ext in (".mp3", ".m4a", ".flac"):
         return await client.send_audio(
             chat_id, path,
             thumb=thumb, duration=duration, file_name=file_name,
@@ -455,7 +454,6 @@ async def upload_media(
     force_document: bool = False,
     performer: str = "",
     title: str = "",
-    wav_part: bool = False,
 ):
     """
     Upload a local file to Telegram via the user's own bot and return the
@@ -481,7 +479,6 @@ async def upload_media(
                 force_document=force_document,
                 performer=performer,
                 title=title,
-                wav_part=wav_part,
             )
         except StopTransmission:
             raise

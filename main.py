@@ -59,7 +59,6 @@ async def main():
 
     print("Starting bot...")
     await app.start()
-    asyncio.create_task(bot.login.cleanup_login_loop(app))
 
     # Auto-detect bot username so all t.me/ links are always correct
     import bot.config as _cfg
