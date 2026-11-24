@@ -17,7 +17,13 @@ The QR code refreshes automatically and the attempt expires after five minutes. 
 
 <!-- coderabbit-ai-generated-section:v1:4bce01c185ef969f9afc30417aa93af80a215c046b00409000c6f054d23687e3 -->
 
-Phone login remains available through `/login`. If the OTP does not arrive, use `/qrlogin`. Public links can still be used without connecting an account. Public links and file uploads currently use the main bot. The separate Telethon download engine still requires `/tlogin`.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:2a109b39d9455dfd4ac78a50aa2cec0baac289f71fe6ff5f8619186c7463ecbd -->
+
+Phone login remains available through `/login`. If the OTP does not arrive, use `/qrlogin`. Public links can still be used without connecting an account. Premium users normally use their registered `/setbot` bot for public links and file uploads. The separate Telethon download engine still requires `/tlogin`.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 

@@ -29,25 +29,11 @@ def _support_link() -> str:
 from bot.database import get_user, check_and_update_quota, get_setting, increment_quota, logout_user, remove_bot_token
 from bot.transfer import (
     download_media, upload_media, truncate_caption, apply_caption_filter, get_user_bot,
-    get_media_info, get_audio_tags,
+    get_media_info, get_audio_tags, is_wav_media,
     check_user_premium, split_file, split_video_ffmpeg,
     stop_user_bot,
     BOT_MAX_FILE_SIZE, PART_SAFE_SIZE,
 )
-
-
-class _MainBotUploadError(Exception):
-    pass
-
-
-async def _upload_with_main_bot(*args, **kwargs):
-    try:
-        return await upload_media(*args, **kwargs)
-    except (AuthKeyUnregistered, SessionRevoked, SessionExpired,
-            AuthKeyInvalid, AuthKeyPermEmpty, UserDeactivated) as exc:
-        # The sending bot failed; do not clear the downloader's saved session.
-        raise _MainBotUploadError("The main bot could not upload the file.") from exc
-
 
 # ── User-bot error helpers ────────────────────────────────────────────────────
 # Codes that mean the user's bot account/token is permanently gone.
@@ -78,6 +64,17 @@ from bot.log_channel import log_download
 
 
 PREMIUM_MAX_FILE_SIZE = 4_000_000_000
+
+_SETBOT_NOT_SET_MSG = (
+    "❌ **Upload bot not set up.**\n\n"
+    "Premium users need to register their own upload bot.\n"
+    "Use /setbot to set one up.\n\n"
+    "1. Open @BotFather → `/newbot`\n"
+    "2. Copy the token\n"
+    "3. Run /setbot and send the token when prompted\n"
+    "4. Press **Start** on your bot\n\n"
+    "📹 Watch how to set up your bot: https://t.me/Wolfy004/194"
+)
 
 _DOWNLOADABLE_TYPES = {
     enums.MessageMediaType.AUDIO,
@@ -528,7 +525,7 @@ async def _handle_telethon_download(
     status, skip_quota,
     status_msg_override=None,
 ):
-    """Download via Telethon, then upload through a Pyrogram bot."""
+    """Download via Telethon (faster parallel transfers), then upload via Pyrogram user_bot."""
     import os as _os
 
     if is_bot_start:
@@ -598,20 +595,24 @@ async def _handle_telethon_download(
         await update_status(status, "❌ No downloadable content found at this link.")
         return None
 
-    # Temporarily use the main bot for premium media uploads.
+    # Get upload client (Pyrogram user_bot — same as Pyrogram path)
     is_premium_user = user.get("role") in ("premium", "admin", "owner")
-    if is_premium_user and msg.media:
-        upload_client = client
-    else:
-        try:
-            user_bot = await get_user_bot(user_id)
-        except (AccessTokenExpired, AccessTokenInvalid):
-            await update_status(status, "❌ Your upload bot token is invalid. Use /setbot to register a new one.")
-            return None
-        if user_bot is None and is_premium_user:
-            await update_status(status, "❌ Upload bot not configured. Run /setbot first, then try again.")
-            return None
-        upload_client = user_bot if user_bot is not None else client
+    try:
+        user_bot = await get_user_bot(user_id)
+    except (AccessTokenExpired, AccessTokenInvalid):
+        await update_status(status, "❌ Your upload bot token is invalid. Use /setbot to register a new one.")
+        return None
+
+    if user_bot is None and is_premium_user:
+        await update_status(
+            status,
+            "❌ **Upload bot not configured.**\n\n"
+            "Telethon handles the *download* — your registered bot handles the *upload*.\n"
+            "Run /setbot first, then try again."
+        )
+        return None
+
+    upload_client = user_bot if user_bot is not None else client
     active_sessions.add(user_id)
 
     # --- Text-only ---
@@ -646,7 +647,7 @@ async def _handle_telethon_download(
         async def _dl_one_tl(m):
             try:
                 from bot.fasttelethon import download_file_fast
-                _ext = (getattr(m.file, "ext", "") or "") if m.file else ""
+                _ext = ".wav" if is_wav_media(m) else ((getattr(m.file, "ext", "") or "") if m.file else "")
                 _out = f"downloads/{user_id}_{m.id}{_ext}"
                 return await download_file_fast(tl_client, m, _out, _tl_album_progress)
             except StopTransmission:
@@ -710,8 +711,10 @@ async def _handle_telethon_download(
                         duration=dur, width=w, height=h,
                         supports_streaming=True,
                     ))
-                elif ext in (".mp3", ".m4a", ".flac"):
+                elif ext in (".mp3", ".m4a", ".flac", ".wav"):
                     dur = int(getattr(m.file, "duration", 0) or 0)
+                    if ext == ".wav" and not dur:
+                        dur = (await get_media_info(path))[0]
                     perf = getattr(m.file, "performer", "") or ""
                     tit = getattr(m.file, "title", "") or ""
                     if not perf or not tit:
@@ -722,6 +725,7 @@ async def _handle_telethon_download(
                         duration=dur,
                         performer=perf or None,
                         title=tit or None,
+                        file_name=(getattr(m.file, "name", None) if ext == ".wav" else None),
                     ))
                 else:
                     fn = getattr(m.file, "name", None) or _os.path.basename(path)
@@ -731,9 +735,6 @@ async def _handle_telethon_download(
             try:
                 await upload_client.send_media_group(user_id, media_list)
             except (UserDeactivated, AccessTokenExpired, AccessTokenInvalid) as grp_exc:
-                if is_premium_user and upload_client is client:
-                    await update_status(status, "❌ The main bot could not send this album.")
-                    return None
                 logging.error(f"User bot for {user_id} deactivated during Telethon album upload: {type(grp_exc).__name__} — evicting")
                 await _evict_user_bot(user_id)
                 await update_status(status, _USER_BOT_DEACT_MSG)
@@ -741,9 +742,6 @@ async def _handle_telethon_download(
             except Exception as grp_exc:
                 grp_err = str(grp_exc)
                 if any(c in grp_err for c in _TERMINAL_BOT_CODES):
-                    if is_premium_user and upload_client is client:
-                        await update_status(status, "❌ The main bot could not send this album.")
-                        return None
                     logging.error(f"User bot for {user_id} terminal auth error in Telethon album: {grp_err[:80]}")
                     await _evict_user_bot(user_id)
                     await update_status(status, _USER_BOT_DEACT_MSG)
@@ -768,7 +766,7 @@ async def _handle_telethon_download(
                     await upload_media(
                         upload_client, chat_id=user_id, path=path, caption=cap,
                         file_name=fn, duration=dur, width=w, height=h,
-                        force_document=_force_doc,
+                        force_document=_force_doc and not is_wav_media(m),
                     )
         finally:
             for path in paths:
@@ -808,7 +806,7 @@ async def _handle_telethon_download(
                 pass
 
         from bot.fasttelethon import download_file_fast
-        _tl_ext = (getattr(m.file, "ext", "") or "") if m.file else ""
+        _tl_ext = ".wav" if is_wav_media(m) else ((getattr(m.file, "ext", "") or "") if m.file else "")
         _tl_out = f"downloads/{user_id}_{m.id}{_tl_ext}"
 
         await update_status(status, "📥 Downloading...")
@@ -823,7 +821,7 @@ async def _handle_telethon_download(
                 pass
             await update_status(status, "⚠️ Retrying with fallback method...")
             await asyncio.sleep(1)
-            path = await tl_client.download_media(m, file="downloads/", progress_callback=_tl_progress)
+            path = await tl_client.download_media(m, file=_tl_out if is_wav_media(m) else "downloads/", progress_callback=_tl_progress)
 
         if not path:
             await update_status(status, "❌ Download returned no data. Please try again.")
@@ -885,7 +883,7 @@ async def _handle_telethon_download(
             duration=duration, width=width, height=height,
             performer=performer, title=title_tag,
             progress=progress_bar, progress_args=(status, "📤 Uploading"),
-            force_document=_force_doc,
+            force_document=_force_doc and not is_wav_media(m),
         )
 
         _large_handled = False
@@ -918,6 +916,7 @@ async def _handle_telethon_download(
                         "path": part_path, "caption": part_cap,
                         "file_name": part_fn, "progress_args": (status, f"📤 Uploading part {i}/{total_parts}"),
                         "duration": p_dur, "width": p_w, "height": p_h, "thumb": None,
+                        "force_document": True if is_wav_media(m) else upload_kwargs["force_document"],
                     }
                     await update_status(status, f"📤 Uploading part {i}/{total_parts}...")
 
@@ -1431,9 +1430,22 @@ async def download_handler(
 
         is_premium = user.get("role") in ("premium", "admin", "owner")
 
-        if not is_private:
-            # Temporarily use the main bot for premium public copies as well.
-            _extract_client = client
+        if not is_private and not any(getattr(m, "document", None) and is_wav_media(m) for m in messages):
+            # Premium users must use their registered setbot for direct extraction
+            # to avoid FloodWaits on the owner bot (which also blocks OTP delivery).
+            if is_premium:
+                try:
+                    _ub = await get_user_bot(user_id)
+                except (AccessTokenExpired, AccessTokenInvalid):
+                    await update_status(status, "❌ Your bot's token is no longer valid. Please use /setbot to register a new one.")
+                    return None
+                if _ub is None:
+                    await update_status(status, _SETBOT_NOT_SET_MSG,
+                                        link_preview_options=LinkPreviewOptions(is_disabled=True))
+                    return None
+                _extract_client = _ub
+            else:
+                _extract_client = client
 
             media_group_id = getattr(msg, "media_group_id", None)
             try:
@@ -1477,9 +1489,6 @@ async def download_handler(
                 return msg
             except (AuthKeyUnregistered, SessionRevoked, SessionExpired,
                     AuthKeyInvalid, AuthKeyPermEmpty, UserDeactivated):
-                if is_premium:
-                    await update_status(status, "❌ The main bot could not copy this post. Please try again later.")
-                    return None
                 raise
             except Exception as e:
                 error_str = str(e)
@@ -1519,15 +1528,12 @@ async def download_handler(
         if not has_media:
             text = getattr(msg, "text", None) or ""
             entities = getattr(msg, "entities", None) or []
-            if is_premium and not is_private:
-                sender = client
-            else:
-                try:
-                    upload_bot = await get_user_bot(user_id)
-                except (AccessTokenExpired, AccessTokenInvalid):
-                    await update_status(status, "❌ Your upload bot's token is no longer valid. Please use /setbot to register a new one.")
-                    return None
-                sender = upload_bot if upload_bot is not None else client
+            try:
+                upload_bot = await get_user_bot(user_id)
+            except (AccessTokenExpired, AccessTokenInvalid):
+                await update_status(status, "❌ Your upload bot's token is no longer valid. Please use /setbot to register a new one.")
+                return None
+            sender = upload_bot if upload_bot is not None else client
             try:
                 await update_status(status, "✍️ Copying text message...")
                 await sender.send_message(
@@ -1557,17 +1563,18 @@ async def download_handler(
                 await update_status(status, f"❌ Album contains a file that is {readable}. Files over 2 GB cannot be part of an album download.")
                 return None
 
-        if is_premium:
-            # Temporary workaround: upload premium media through the main bot.
-            upload_client = client
-        else:
-            try:
-                user_bot = await get_user_bot(user_id)
-            except (AccessTokenExpired, AccessTokenInvalid):
-                await update_status(status, "❌ Your upload bot's token is no longer valid. Please use /setbot to register a new one.")
-                return None
-            upload_client = user_bot if user_bot is not None else client
-        send_media = _upload_with_main_bot if is_premium else upload_media
+        try:
+            user_bot = await get_user_bot(user_id)
+        except (AccessTokenExpired, AccessTokenInvalid):
+            await update_status(status, "❌ Your upload bot's token is no longer valid. Please use /setbot to register a new one.")
+            return None
+
+        if user_bot is None and is_premium:
+            await update_status(status, _SETBOT_NOT_SET_MSG,
+                                link_preview_options=LinkPreviewOptions(is_disabled=True))
+            return None
+
+        upload_client = user_bot if user_bot is not None else client
 
         if len(messages) > 1:
             await update_status(status, f"📥 Downloading album ({len(messages)} files)...")
@@ -1640,8 +1647,10 @@ async def download_handler(
                             duration=dur, width=w, height=h,
                             supports_streaming=True,
                         ))
-                    elif ext in (".mp3", ".m4a", ".flac"):
+                    elif ext in (".mp3", ".m4a", ".flac", ".wav"):
                         dur       = getattr(getattr(m, "audio", None), "duration",  0)  or 0
+                        if ext == ".wav" and not dur:
+                            dur = (await get_media_info(path))[0]
                         performer = getattr(getattr(m, "audio", None), "performer", "") or ""
                         atitle    = getattr(getattr(m, "audio", None), "title",     "") or ""
                         if not performer or not atitle:
@@ -1653,6 +1662,7 @@ async def download_handler(
                             duration=dur,
                             performer=performer or None,
                             title=atitle or None,
+                            file_name=(getattr(getattr(m, "document", None) or getattr(m, "audio", None), "file_name", None) if ext == ".wav" else None),
                         ))
                     else:
                         fn = getattr(getattr(m, "document", None), "file_name", None)
@@ -1662,9 +1672,6 @@ async def download_handler(
                 try:
                     await upload_client.send_media_group(user_id, media_list)
                 except (UserDeactivated, AccessTokenExpired, AccessTokenInvalid) as grp_exc:
-                    if is_premium and upload_client is client:
-                        await update_status(status, "❌ The main bot could not send this album.")
-                        return None
                     logging.error(f"User bot for {user_id} deactivated during album upload: {type(grp_exc).__name__} — evicting")
                     await _evict_user_bot(user_id)
                     await update_status(status, _USER_BOT_DEACT_MSG)
@@ -1672,9 +1679,6 @@ async def download_handler(
                 except Exception as grp_exc:
                     grp_err = str(grp_exc)
                     if any(c in grp_err for c in _TERMINAL_BOT_CODES):
-                        if is_premium and upload_client is client:
-                            await update_status(status, "❌ The main bot could not send this album.")
-                            return None
                         logging.error(f"User bot for {user_id} terminal auth error in album upload: {grp_err[:80]}")
                         await _evict_user_bot(user_id)
                         await update_status(status, _USER_BOT_DEACT_MSG)
@@ -1710,12 +1714,12 @@ async def download_handler(
                                 atitle    = atitle    or t2
                         elif getattr(m, "document", None):
                             fn = m.document.file_name or ""
-                        await send_media(
+                        await upload_media(
                             upload_client,
                             chat_id=user_id, path=path, caption=cap,
                             file_name=fn, duration=dur, width=w, height=h,
                             performer=performer, title=atitle,
-                            force_document=(m.media == enums.MessageMediaType.DOCUMENT),
+                            force_document=(m.media == enums.MessageMediaType.DOCUMENT and not is_wav_media(m)),
                         )
             finally:
                 for path in paths:
@@ -1793,7 +1797,7 @@ async def download_handler(
                     duration=duration, width=width, height=height,
                     performer=performer, title=title,
                     progress=progress_bar, progress_args=(status, "📤 Uploading"),
-                    force_document=(m.media == enums.MessageMediaType.DOCUMENT),
+                    force_document=(m.media == enums.MessageMediaType.DOCUMENT and not is_wav_media(m)),
                 )
 
                 actual_size = os.path.getsize(path)
@@ -1859,6 +1863,7 @@ async def download_handler(
                                     "width":         p_w,
                                     "height":        p_h,
                                     "thumb":         part_thumb,
+                                    "force_document": True if is_wav_media(m) else upload_kwargs["force_document"],
                                 }
                                 await update_status(status, f"📤 Uploading part {i}/{total_parts}...")
 
@@ -1911,7 +1916,7 @@ async def download_handler(
 
                                 if not _part_up:
                                     await asyncio.wait_for(
-                                        send_media(client, **part_kw), timeout=1800
+                                        upload_media(client, **part_kw), timeout=1800
                                     )
 
                         finally:
@@ -1971,12 +1976,8 @@ async def download_handler(
                                 await update_status(status, "⚠️ Your bot failed, retrying with main bot...")
 
                     if not _uploaded:
-                        await asyncio.wait_for(send_media(client, **upload_kwargs), timeout=1800)
+                        await asyncio.wait_for(upload_media(client, **upload_kwargs), timeout=1800)
 
-            except _MainBotUploadError as e:
-                await update_status(status, f"❌ {e}")
-                log_download(user_id, _username, link, _ltype, False)
-                return None
             except (AuthKeyUnregistered, SessionRevoked, SessionExpired,
                     AuthKeyInvalid, AuthKeyPermEmpty, UserDeactivated):
                 raise
@@ -2058,7 +2059,7 @@ async def help_command(client, message):
 
             "🔗 **Links**\n"
             "• Public `t.me` links — send and receive instantly, no setup needed\n"
-            "• Private / restricted files — connect your account with /login\n"
+            "• Private / restricted links — requires /login + /setbot\n"
             "• Bot DM links — `t.me/BotName/123` or `t.me/BotName?start=XXX` (requires /login)\n\n"
 
             "👤 **Account**\n"
@@ -2066,16 +2067,15 @@ async def help_command(client, message):
             "/qrlogin — connect by scanning a QR code\n"
             "/logout — disconnect your account\n\n"
 
-            "🤖 **Personal Bot**\n"
-            "Public links and file uploads currently use the main bot.\n"
-            "/setbot `<token>` — register your own bot\n"
+            "🤖 **Upload Bot**\n"
+            "/setbot `<token>` — register your own upload bot\n"
             "/rembot — remove your upload bot\n\n"
 
             "⚡ **Download Engine** _(Premium only)_\n"
             "/tlogin — connect a Telethon session for faster private-link downloads\n"
             "/tlogout — disconnect your Telethon session\n"
             "/setengine `pyrogram` — switch to standard engine\n"
-            "/setengine `telethon` — switch to fast engine _(requires /tlogin)_\n\n"
+            "/setengine `telethon` — switch to fast engine _(requires /tlogin + /setbot)_\n\n"
 
             "📦 **Batch**\n"
             "/batch `start_link end_link` — download a range of messages\n"
