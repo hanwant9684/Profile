@@ -99,6 +99,12 @@ def _get_msg_file_size(m) -> int:
     return 0
 
 
+def _public_wav_document(message, link_type) -> bool:
+    return (link_type == "public" and is_wav_media(message)
+            and bool(getattr(message, "document", None))
+            and not getattr(message, "audio", None))
+
+
 # User session cache (userbot clients, keyed by user_id)
 user_clients: dict = {}
 active_sessions: set = set()
@@ -711,7 +717,7 @@ async def _handle_telethon_download(
                         duration=dur, width=w, height=h,
                         supports_streaming=True,
                     ))
-                elif ext in (".mp3", ".m4a", ".flac", ".wav"):
+                elif ext in (".mp3", ".m4a", ".flac", ".wav") and not _public_wav_document(m, _ltype):
                     dur = int(getattr(m.file, "duration", 0) or 0)
                     if ext == ".wav" and not dur:
                         dur = (await get_media_info(path))[0]
@@ -766,7 +772,7 @@ async def _handle_telethon_download(
                     await upload_media(
                         upload_client, chat_id=user_id, path=path, caption=cap,
                         file_name=fn, duration=dur, width=w, height=h,
-                        force_document=_force_doc and not is_wav_media(m),
+                        force_document=_force_doc and (not is_wav_media(m) or _ltype == "public"),
                     )
         finally:
             for path in paths:
@@ -883,7 +889,7 @@ async def _handle_telethon_download(
             duration=duration, width=width, height=height,
             performer=performer, title=title_tag,
             progress=progress_bar, progress_args=(status, "📤 Uploading"),
-            force_document=_force_doc and not is_wav_media(m),
+            force_document=_force_doc and (not is_wav_media(m) or _ltype == "public"),
         )
 
         _large_handled = False
@@ -1430,7 +1436,7 @@ async def download_handler(
 
         is_premium = user.get("role") in ("premium", "admin", "owner")
 
-        if not is_private and not any(getattr(m, "document", None) and is_wav_media(m) for m in messages):
+        if not is_private:
             # Premium users must use their registered setbot for direct extraction
             # to avoid FloodWaits on the owner bot (which also blocks OTP delivery).
             if is_premium:
@@ -1647,7 +1653,7 @@ async def download_handler(
                             duration=dur, width=w, height=h,
                             supports_streaming=True,
                         ))
-                    elif ext in (".mp3", ".m4a", ".flac", ".wav"):
+                    elif ext in (".mp3", ".m4a", ".flac", ".wav") and not _public_wav_document(m, _ltype):
                         dur       = getattr(getattr(m, "audio", None), "duration",  0)  or 0
                         if ext == ".wav" and not dur:
                             dur = (await get_media_info(path))[0]
@@ -1719,7 +1725,7 @@ async def download_handler(
                             chat_id=user_id, path=path, caption=cap,
                             file_name=fn, duration=dur, width=w, height=h,
                             performer=performer, title=atitle,
-                            force_document=(m.media == enums.MessageMediaType.DOCUMENT and not is_wav_media(m)),
+                            force_document=(m.media == enums.MessageMediaType.DOCUMENT and (not is_wav_media(m) or _ltype == "public")),
                         )
             finally:
                 for path in paths:
@@ -1797,7 +1803,7 @@ async def download_handler(
                     duration=duration, width=width, height=height,
                     performer=performer, title=title,
                     progress=progress_bar, progress_args=(status, "📤 Uploading"),
-                    force_document=(m.media == enums.MessageMediaType.DOCUMENT and not is_wav_media(m)),
+                    force_document=(m.media == enums.MessageMediaType.DOCUMENT and (not is_wav_media(m) or _ltype == "public")),
                 )
 
                 actual_size = os.path.getsize(path)
