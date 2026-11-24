@@ -9,6 +9,7 @@ pymediainfo
 pyrotgfork
 python-dotenv
 pyyaml
+qrcode[pil]
 tgcrypto
 telethon
 uvloop
