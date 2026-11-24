@@ -2,6 +2,7 @@ import os
 import re
 import asyncio
 import logging
+from uuid import uuid4
 from pyrogram import Client, StopTransmission
 from pyrogram.errors.exceptions.bad_request_400 import (
     PhotoExtInvalid,
@@ -250,6 +251,20 @@ _VIDEO_EXTS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".ts", ".flv"}
 _MP4_EXTS   = {".mp4", ".mov", ".m4v"}
 
 
+def is_wav_media(message) -> bool:
+    """Identify WAV messages from their filename or Telegram MIME type."""
+    for attr in ("document", "audio", "file"):
+        media = getattr(message, attr, None)
+        if media:
+            name = getattr(media, "file_name", None) or getattr(media, "name", None) or ""
+            mime = getattr(media, "mime_type", None) or ""
+            if os.path.splitext(name)[1].lower() == ".wav" or mime.lower() in (
+                "audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave"
+            ):
+                return True
+    return False
+
+
 def _split_file_sync(path: str, part_size: int) -> list:
     total = os.path.getsize(path)
     n_parts = (total + part_size - 1) // part_size
@@ -371,11 +386,12 @@ async def download_media(client, message, progress=None, progress_args=()):
     Download media from a Telegram message to the downloads/ folder.
     Returns the local file path on success, raises on unrecoverable error.
     """
+    file_name = f"downloads/{uuid4().hex}.wav" if is_wav_media(message) else "downloads/"
     for attempt in range(3):
         try:
             path = await client.download_media(
                 message,
-                file_name="downloads/",
+                file_name=file_name,
                 progress=progress,
                 progress_args=progress_args,
             )
@@ -418,7 +434,7 @@ async def _send_by_ext(
         )
     elif ext == ".gif":
         return await client.send_animation(chat_id, path, **kw)
-    elif ext in (".mp3", ".m4a", ".flac"):
+    elif ext in (".mp3", ".m4a", ".flac", ".wav") and not (ext == ".wav" and force_document):
         return await client.send_audio(
             chat_id, path,
             thumb=thumb, duration=duration, file_name=file_name,
@@ -462,6 +478,8 @@ async def upload_media(
     """
     safe_cap = truncate_caption(caption)
     ext = os.path.splitext(path)[1].lower()
+    if ext == ".wav" and not force_document and not duration:
+        duration = (await get_media_info(path))[0]
     kw = dict(caption=safe_cap, progress=progress, progress_args=progress_args)
 
     _NO_RETRY_CODES = (
