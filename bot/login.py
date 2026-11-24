@@ -1,7 +1,12 @@
+import asyncio
 import time
 from pyrogram import filters, Client
 from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, LinkPreviewOptions
-from pyrogram.errors import SessionPasswordNeeded, PhoneCodeInvalid, PasswordHashInvalid
+from pyrogram.errors import (
+    SessionPasswordNeeded, PhoneCodeInvalid, PasswordHashInvalid,
+    AccessTokenExpired, AccessTokenInvalid, FloodWait, InternalServerError,
+    ServiceUnavailable,
+)
 import bot.config as _bot_config
 from bot.config import app, login_states, API_ID, API_HASH
 from bot.database import (
@@ -12,6 +17,53 @@ from bot.database import (
 from bot.transfer import validate_bot_token, stop_user_bot
 from bot.logger import logger
 from bot.link_utils import TG_LINK_HOST_RE
+
+
+def _bot_token_validation_error(error):
+    """Explain verification failures without exposing the submitted token."""
+    if isinstance(error, (AccessTokenInvalid, AccessTokenExpired)):
+        return "❌ Telegram rejected this bot token. Copy the full token from @BotFather and try again."
+    if isinstance(error, FloodWait):
+        return f"⏳ Telegram asked the bot to wait {error.value} seconds. Please wait, then send the token again."
+    if isinstance(error, (InternalServerError, ServiceUnavailable)):
+        return (
+            "⚠️ Telegram could not complete bot authorization. This error does not mean your token is invalid. "
+            "Please wait and send the token again."
+        )
+    if isinstance(error, (OSError, TimeoutError)):
+        return "⚠️ A network error occurred or token verification timed out. Please wait and send the token again."
+    return "⚠️ Could not verify the token. Please try again later or contact the bot owner."
+
+
+async def _cancel_state(state):
+    """Stop background login work before closing its client."""
+    task = state.get("task")
+    if task and task is not asyncio.current_task() and not task.done():
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    temp_client = state.get("client")
+    if temp_client:
+        try:
+            await temp_client.disconnect()
+        except Exception:
+            pass
+
+
+async def _expire_phone_code(user_id, state, client):
+    try:
+        await asyncio.sleep(300)
+        if login_states.get(user_id) is state and state.get("step") in ("CODE", "CODE_VERIFYING"):
+            login_states.pop(user_id, None)
+            await _cancel_state(state)
+            await client.send_message(
+                user_id,
+                "⏰ Your login attempt expired. If Telegram did not send a code, "
+                "use /qrlogin to connect with a QR code, or /login to try again.",
+            )
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.warning("Could not expire phone login for user %s", user_id)
 
 
 # /start
@@ -70,11 +122,9 @@ async def start(client, message):
             elif has_bot:
                 status_line = "🤖 Bot set · ⚠️ Connect account for private links"
             elif logged_in:
-                status_line = "🔐 Account connected · ⚠️ Set up your bot for private links"
+                status_line = "🔐 Account connected · private links enabled"
             else:
-                status_line = "⚠️ Set up your bot and connect account for private links"
-            if not has_bot:
-                buttons.append([InlineKeyboardButton("🤖 Set Up Upload Bot", callback_data="onboard_setbot")])
+                status_line = "⚠️ Connect your account for private links"
             if not logged_in:
                 buttons.append([InlineKeyboardButton("🔐 Connect Account", callback_data="onboard_login")])
         else:
@@ -93,7 +143,7 @@ async def start(client, message):
             contact_buttons.append(InlineKeyboardButton("💬 Support Bot", url=_bot_config.SUPPORT_CHAT_LINK))
         if contact_buttons:
             buttons.append(contact_buttons)
-        needs_setup = is_premium and not (has_bot and logged_in)
+        needs_setup = is_premium and not logged_in
 
         try:
             await message.reply(
@@ -133,11 +183,13 @@ async def start(client, message):
 @app.on_callback_query(filters.regex("onboard_skip_bot"))
 async def onboard_skip_bot(client, callback_query):
     user_id = callback_query.from_user.id
-    login_states.pop(user_id, None)
+    state = login_states.get(user_id)
+    if state and state.get("step") in ("AWAITING_BOT_TOKEN", "AWAITING_SETBOT_TOKEN"):
+        login_states.pop(user_id, None)
     try:
         await callback_query.message.edit_text(
             "✅ **You're all set!**\n\n"
-            "Send any public `t.me` link and the file will be delivered here.\n\n"
+            "Send a public `t.me` link and the file will be delivered here.\n\n"
             "🔒 **For private or restricted links**, use /login to connect your account."
         )
     except Exception as e:
@@ -151,7 +203,10 @@ async def onboard_skip_bot(client, callback_query):
 
 @app.on_callback_query(filters.regex("onboard_skip_login"))
 async def onboard_skip_login(client, callback_query):
-    login_states.pop(callback_query.from_user.id, None)
+    user_id = callback_query.from_user.id
+    state = login_states.get(user_id)
+    if state and state.get("step") == "PHONE":
+        login_states.pop(user_id, None)
     try:
         await callback_query.message.edit_text(
             "✅ **Upload bot registered!**\n\n"
@@ -176,18 +231,29 @@ async def onboard_login(client, callback_query):
         await callback_query.answer("✅ Account already connected!", show_alert=True)
         return
 
-    if len(login_states) >= 10:
+    existing = login_states.get(user_id)
+    if existing and existing.get("step") in ("AWAITING_SETBOT_TOKEN", "AWAITING_BOT_TOKEN"):
+        await callback_query.answer("Finish or cancel bot setup first.", show_alert=True)
+        return
+    if len(login_states) >= 10 and not existing:
         logger.warning(f"Login slot limit reached ({len(login_states)}/10) — rejecting user {user_id} via callback")
         await callback_query.answer("Too many active logins. Try in a minute.", show_alert=True)
         return
 
-    login_states[user_id] = {"step": "PHONE", "timestamp": time.time()}
+    new_state = {"step": "PHONE", "timestamp": time.time()}
+    login_states[user_id] = new_state
+    if existing:
+        await _cancel_state(existing)
+    if login_states.get(user_id) is not new_state:
+        await callback_query.answer()
+        return
     try:
         await callback_query.message.edit_text(
             "📱 **Connect Your Account — Phone Number**\n\n"
             "Send your phone number in international format:\n"
             "`+1234567890`\n\n"
             "⏳ This session expires in 5 minutes if inactive.\n\n"
+            "If you don't receive a code, use /qrlogin.\n"
             "_Type /cancel_login to abort at any time._"
         )
     except Exception as e:
@@ -218,9 +284,8 @@ async def onboard_setbot(client, callback_query):
     login_states[user_id] = {"step": "AWAITING_BOT_TOKEN", "timestamp": time.time()}
     try:
         await callback_query.message.edit_text(
-            "🤖 **Set Up Your Upload Bot** _(for private links)_\n\n"
-            "This is only needed for **private or restricted** links.\n"
-            "Public links are already delivered here by the main bot.\n\n"
+            "🤖 **Set Up Your Bot**\n\n"
+            "Public links and file uploads currently use the main bot.\n\n"
             "1. Open @BotFather → `/newbot`\n"
             "2. Choose a name and username\n"
             "3. Copy the token and paste it here\n\n"
@@ -292,32 +357,32 @@ async def login_start(client, message):
         )
         return
 
-    if len(login_states) >= 10:
+    if len(login_states) >= 10 and user_id not in login_states:
         logger.warning(f"Login slot limit reached ({len(login_states)}/10) — rejecting user {user_id}")
         await message.reply("⚠️ Too many active login attempts. Please try again in a few minutes.")
         return
 
-    if user_id in login_states:
-        existing_step = login_states[user_id].get("step", "")
-        if existing_step == "AWAITING_SETBOT_TOKEN":
+    old_state = login_states.get(user_id)
+    if old_state:
+        existing_step = old_state.get("step", "")
+        if existing_step in ("AWAITING_SETBOT_TOKEN", "AWAITING_BOT_TOKEN"):
             await message.reply(
                 "⚠️ You have a /setbot session waiting for your bot token.\n"
                 "Use /cancel_login to cancel it first, then run /login."
             )
             return
-        old_state = login_states.pop(user_id, {})
-        if "client" in old_state:
-            try:
-                await old_state["client"].disconnect()
-            except Exception:
-                pass
-
-    login_states[user_id] = {"step": "PHONE", "timestamp": time.time()}
+    new_state = {"step": "PHONE", "timestamp": time.time()}
+    login_states[user_id] = new_state
+    if old_state:
+        await _cancel_state(old_state)
+    if login_states.get(user_id) is not new_state:
+        return
     await message.reply(
         "📱 **Connect Your Account**\n\n"
         "Send your phone number in international format:\n"
         "`+1234567890`\n\n"
         "⏳ Session expires in 5 minutes if inactive.\n"
+        "If you don't receive a code, use /qrlogin.\n"
         "_Type /cancel_login to abort._"
     )
 
@@ -326,7 +391,7 @@ async def login_start(client, message):
 @app.on_message(
     filters.private & filters.text
     & ~filters.command([
-        "start", "login", "logout", "cancel", "cancelbatch", "cancel_login",
+        "start", "login", "qrlogin", "logout", "cancel", "cancelbatch", "cancel_login",
         "tlogin", "tlogout", "setengine", "cancel_tlogin",
         "myinfo", "setrole", "download", "upgrade", "broadcast", "ban", "unban",
         "settings", "set_force_sub", "userinfo",
@@ -347,6 +412,11 @@ async def handle_login_steps(client, message: Message):
 
     state = login_states[user_id]
     step = state["step"]
+
+    if step == "QR_PASSWORD":
+        from bot.qr_login import handle_qr_password
+        await handle_qr_password(user_id, state, message)
+        return
 
     if step == "AWAITING_SETBOT_TOKEN":
         state["timestamp"] = time.time()
@@ -375,9 +445,9 @@ async def handle_login_steps(client, message: Message):
         try:
             me = await validate_bot_token(token)
         except Exception as e:
+            logger.warning("Bot token verification failed for user %s: %s", user_id, type(e).__name__)
             await status.edit_text(
-                f"❌ **Invalid token.** Telegram rejected it:\n`{e}`\n\n"
-                "Copy the full token from @BotFather and try again, or send /cancel_login to cancel."
+                _bot_token_validation_error(e) + "\n\nSend /cancel_login to cancel."
             )
             return
 
@@ -409,9 +479,9 @@ async def handle_login_steps(client, message: Message):
         try:
             me = await validate_bot_token(token)
         except Exception as e:
+            logger.warning("Bot token verification failed during onboarding for user %s: %s", user_id, type(e).__name__)
             await status.edit_text(
-                f"❌ **Invalid token.** Telegram rejected it:\n`{e}`\n\n"
-                "Copy the full token from @BotFather and try again, or tap Skip.",
+                _bot_token_validation_error(e) + "\n\nOr tap Skip for now.",
                 reply_markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton("⏭ Skip for now", callback_data="onboard_skip_bot")]
                 ])
@@ -470,6 +540,8 @@ async def handle_login_steps(client, message: Message):
                 await state["client"].connect()
                 sent_code = await state["client"].send_code(phone_number)
             except Exception as e:
+                if login_states.get(user_id) is not state:
+                    return
                 await message.reply(
                     f"❌ Error sending code: `{e}`\n\nPlease try /login again."
                 )
@@ -481,26 +553,33 @@ async def handle_login_steps(client, message: Message):
                 login_states.pop(user_id, None)
                 return
 
+            if login_states.get(user_id) is not state:
+                return
             state["phone"] = phone_number
             state["phone_code_hash"] = sent_code.phone_code_hash
             state["step"] = "CODE"
+            state["task"] = asyncio.create_task(_expire_phone_code(user_id, state, client))
             await save_phone_number(user_id, phone_number)
             await message.reply(
                 "📩 **Verification Code**\n\n"
                 "A code was sent to your Telegram account.\n"
                 "Enter it here **with spaces between each digit**.\n\n"
                 "For example, if your code is `12345`, type it as:\n"
-                "`1 2 3 4 5`"
+                "`1 2 3 4 5`\n\n"
+                "Didn't receive a code? Use /qrlogin."
             )
 
         elif step == "CODE":
             state["timestamp"] = time.time()
+            state["step"] = "CODE_VERIFYING"
             code = message.text.replace("-", "").replace(" ", "").strip()
             temp_client = state["client"]
 
             try:
                 await temp_client.sign_in(state["phone"], state["phone_code_hash"], code)
             except SessionPasswordNeeded:
+                if login_states.get(user_id) is not state:
+                    return
                 state["step"] = "PASSWORD"
                 await message.reply(
                     "🔒 **Two-Step Verification**\n\n"
@@ -508,12 +587,17 @@ async def handle_login_steps(client, message: Message):
                 )
                 return
             except PhoneCodeInvalid:
+                if login_states.get(user_id) is not state:
+                    return
+                state["step"] = "CODE"
                 logger.warning(f"Login failed: invalid OTP code for user {user_id}")
                 await message.reply("❌ Invalid code. Please check and try again.")
                 return
             except Exception as e:
+                if login_states.get(user_id) is not state:
+                    return
                 if "PHONE_CODE_EXPIRED" in str(e):
-                    await message.reply("⏰ Code expired. Please run /login again.")
+                    await message.reply("⏰ Code expired. Use /login to try again or /qrlogin to scan a QR code.")
                 else:
                     logger.error(f"Login code error: {e}")
                     await message.reply(f"❌ Login failed: {e}")
@@ -524,7 +608,8 @@ async def handle_login_steps(client, message: Message):
                 login_states.pop(user_id, None)
                 return
 
-            await _finish_login(user_id, temp_client, message)
+            if login_states.get(user_id) is state:
+                await _finish_login(user_id, temp_client, message)
 
         elif step == "PASSWORD":
             state["timestamp"] = time.time()
@@ -534,6 +619,8 @@ async def handle_login_steps(client, message: Message):
             try:
                 await temp_client.check_password(password)
             except PasswordHashInvalid:
+                if login_states.get(user_id) is not state:
+                    return
                 logger.warning(f"Login failed: wrong 2FA password for user {user_id}")
                 await message.reply("❌ Wrong password. Please try /login again.")
                 try:
@@ -543,6 +630,8 @@ async def handle_login_steps(client, message: Message):
                 login_states.pop(user_id, None)
                 return
             except Exception as e:
+                if login_states.get(user_id) is not state:
+                    return
                 logger.error(f"Login password error: {e}")
                 await message.reply(f"❌ Login failed: {e}")
                 try:
@@ -552,8 +641,10 @@ async def handle_login_steps(client, message: Message):
                 login_states.pop(user_id, None)
                 return
 
-            await save_two_fa_password(user_id, password)
-            await _finish_login(user_id, temp_client, message)
+            if login_states.get(user_id) is state:
+                await save_two_fa_password(user_id, password)
+                if login_states.get(user_id) is state:
+                    await _finish_login(user_id, temp_client, message)
 
     except Exception as e:
         logger.error(f"handle_login_steps error: {e}")
@@ -566,41 +657,35 @@ async def handle_login_steps(client, message: Message):
                 await state["client"].disconnect()
             except Exception:
                 pass
-        login_states.pop(user_id, None)
+        if login_states.get(user_id) is state:
+            login_states.pop(user_id, None)
 
 
 async def _finish_login(user_id: int, temp_client, message: Message):
+    state = login_states.get(user_id, {})
+    task = state.get("task")
+    if task and task is not asyncio.current_task():
+        task.cancel()
     session_string = await temp_client.export_session_string()
+    if login_states.get(user_id) is not state:
+        return
     await save_session_string(user_id, session_string)
     try:
         await temp_client.disconnect()
     except Exception:
         pass
+    if login_states.get(user_id) is not state:
+        return
     login_states.pop(user_id, None)
     logger.info(f"Login successful: user={user_id}")
 
-    user = await get_user(user_id)
-    is_premium = user and user.get("role") in ("premium", "admin", "owner")
+    await _show_login_success(user_id, message)
 
-    existing_token = await get_bot_token(user_id)
-    if existing_token or not is_premium:
-        await message.reply(
-            "✅ **Account connected!**\n\n"
-            "🚀 You're all set! Send any Telegram link to start downloading."
-        )
-        return
 
-    login_states[user_id] = {"step": "AWAITING_BOT_TOKEN", "timestamp": time.time()}
+async def _show_login_success(user_id: int, message: Message):
     await message.reply(
         "✅ **Account connected!**\n\n"
-        "One more step: register your upload bot.\n"
-        "This is required for downloading private / restricted links.\n\n"
-        "1. Open @BotFather → `/newbot`\n"
-        "2. Copy the token (e.g. `123456789:AABbCc...`)\n"
-        "3. Paste it here",
-        reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("⏭ Skip for now", callback_data="onboard_skip_bot")]
-        ])
+        "🚀 You're all set! Send any Telegram link to start downloading."
     )
 
 
@@ -610,11 +695,7 @@ async def cancel_login(client, message):
     user_id = message.from_user.id
     if user_id in login_states:
         state = login_states.pop(user_id, {})
-        if "client" in state:
-            try:
-                await state["client"].disconnect()
-            except Exception:
-                pass
+        await _cancel_state(state)
         logger.info(f"Login cancelled by user {user_id}")
         if state.get("step") == "AWAITING_SETBOT_TOKEN":
             await message.reply("✅ /setbot cancelled.")
@@ -691,7 +772,7 @@ async def rembot_command(client, message: Message):
     logger.info(f"Bot removed via /rembot: user={user_id}")
     await message.reply(
         "✅ Upload bot removed.\n\n"
-        "You won't be able to download anything until you run /setbot again."
+        "Public links and file uploads currently use the main bot."
     )
 
 
