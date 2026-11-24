@@ -202,8 +202,7 @@ async def _cleanup_loop():
 
         expired_logins = [
             uid for uid, state in list(login_states.items())
-            if state.get("step") not in ("CODE", "CODE_VERIFYING", "QR", "QR_PASSWORD", "QR_VERIFYING")
-            and now - state.get("timestamp", 0) > 300
+            if now - state.get("timestamp", 0) > 300
         ]
         for uid in expired_logins:
             state = login_states.pop(uid, None)
@@ -2056,7 +2055,6 @@ async def help_command(client, message):
 
             "👤 **Account**\n"
             "/login — connect your Telegram account (needed for private links)\n"
-            "/qrlogin — connect by scanning a QR code\n"
             "/logout — disconnect your account\n\n"
 
             "🤖 **Upload Bot**\n"
@@ -2098,7 +2096,6 @@ async def help_command(client, message):
 
             "👤 **Account**\n"
             "/login — connect your Telegram account\n"
-            "/qrlogin — connect by scanning a QR code\n"
             "/logout — disconnect your account\n\n"
 
             "📊 **Quota**\n"
