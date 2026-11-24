@@ -125,8 +125,6 @@ async def start(client, message):
                 status_line = "🔐 Account connected · private links enabled"
             else:
                 status_line = "⚠️ Connect your account for private links"
-            if not has_bot:
-                buttons.append([InlineKeyboardButton("🤖 Set Up Bot for Public Links", callback_data="onboard_setbot")])
             if not logged_in:
                 buttons.append([InlineKeyboardButton("🔐 Connect Account", callback_data="onboard_login")])
         else:
@@ -191,7 +189,7 @@ async def onboard_skip_bot(client, callback_query):
     try:
         await callback_query.message.edit_text(
             "✅ **You're all set!**\n\n"
-            "Public links need a registered bot for direct copying.\n\n"
+            "Send a public `t.me` link and the file will be delivered here.\n\n"
             "🔒 **For private or restricted links**, use /login to connect your account."
         )
     except Exception as e:
@@ -286,9 +284,8 @@ async def onboard_setbot(client, callback_query):
     login_states[user_id] = {"step": "AWAITING_BOT_TOKEN", "timestamp": time.time()}
     try:
         await callback_query.message.edit_text(
-            "🤖 **Set Up Your Bot** _(for public links)_\n\n"
-            "Your registered bot is used for direct copying of public links.\n"
-            "Private file uploads currently use the main bot.\n\n"
+            "🤖 **Set Up Your Bot**\n\n"
+            "Public links and file uploads currently use the main bot.\n\n"
             "1. Open @BotFather → `/newbot`\n"
             "2. Choose a name and username\n"
             "3. Copy the token and paste it here\n\n"
@@ -686,20 +683,9 @@ async def _finish_login(user_id: int, temp_client, message: Message):
 
 
 async def _show_login_success(user_id: int, message: Message):
-    user = await get_user(user_id)
-    is_premium = user and user.get("role") in ("premium", "admin", "owner")
-
-    existing_token = await get_bot_token(user_id)
-    if existing_token or not is_premium:
-        await message.reply(
-            "✅ **Account connected!**\n\n"
-            "🚀 You're all set! Send any Telegram link to start downloading."
-        )
-        return
-
     await message.reply(
         "✅ **Account connected!**\n\n"
-        "Private file uploads use the main bot. Public links still require /setbot for direct copying."
+        "🚀 You're all set! Send any Telegram link to start downloading."
     )
 
 
@@ -786,7 +772,7 @@ async def rembot_command(client, message: Message):
     logger.info(f"Bot removed via /rembot: user={user_id}")
     await message.reply(
         "✅ Upload bot removed.\n\n"
-        "Public links require /setbot for direct copying."
+        "Public links and file uploads currently use the main bot."
     )
 
 

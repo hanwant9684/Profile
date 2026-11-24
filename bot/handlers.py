@@ -79,17 +79,6 @@ from bot.log_channel import log_download
 
 PREMIUM_MAX_FILE_SIZE = 4_000_000_000
 
-_SETBOT_NOT_SET_MSG = (
-    "❌ **Upload bot not set up.**\n\n"
-    "Premium users need to register their own upload bot.\n"
-    "Use /setbot to set one up.\n\n"
-    "1. Open @BotFather → `/newbot`\n"
-    "2. Copy the token\n"
-    "3. Run /setbot and send the token when prompted\n"
-    "4. Press **Start** on your bot\n\n"
-    "📹 Watch how to set up your bot: https://t.me/Wolfy004/194"
-)
-
 _DOWNLOADABLE_TYPES = {
     enums.MessageMediaType.AUDIO,
     enums.MessageMediaType.DOCUMENT,
@@ -1443,21 +1432,8 @@ async def download_handler(
         is_premium = user.get("role") in ("premium", "admin", "owner")
 
         if not is_private:
-            # Premium users must use their registered setbot for direct extraction
-            # to avoid FloodWaits on the owner bot (which also blocks OTP delivery).
-            if is_premium:
-                try:
-                    _ub = await get_user_bot(user_id)
-                except (AccessTokenExpired, AccessTokenInvalid):
-                    await update_status(status, "❌ Your bot's token is no longer valid. Please use /setbot to register a new one.")
-                    return None
-                if _ub is None:
-                    await update_status(status, _SETBOT_NOT_SET_MSG,
-                                        link_preview_options=LinkPreviewOptions(is_disabled=True))
-                    return None
-                _extract_client = _ub
-            else:
-                _extract_client = client
+            # Temporarily use the main bot for premium public copies as well.
+            _extract_client = client
 
             media_group_id = getattr(msg, "media_group_id", None)
             try:
@@ -1501,6 +1477,9 @@ async def download_handler(
                 return msg
             except (AuthKeyUnregistered, SessionRevoked, SessionExpired,
                     AuthKeyInvalid, AuthKeyPermEmpty, UserDeactivated):
+                if is_premium:
+                    await update_status(status, "❌ The main bot could not copy this post. Please try again later.")
+                    return None
                 raise
             except Exception as e:
                 error_str = str(e)
@@ -1540,12 +1519,15 @@ async def download_handler(
         if not has_media:
             text = getattr(msg, "text", None) or ""
             entities = getattr(msg, "entities", None) or []
-            try:
-                upload_bot = await get_user_bot(user_id)
-            except (AccessTokenExpired, AccessTokenInvalid):
-                await update_status(status, "❌ Your upload bot's token is no longer valid. Please use /setbot to register a new one.")
-                return None
-            sender = upload_bot if upload_bot is not None else client
+            if is_premium and not is_private:
+                sender = client
+            else:
+                try:
+                    upload_bot = await get_user_bot(user_id)
+                except (AccessTokenExpired, AccessTokenInvalid):
+                    await update_status(status, "❌ Your upload bot's token is no longer valid. Please use /setbot to register a new one.")
+                    return None
+                sender = upload_bot if upload_bot is not None else client
             try:
                 await update_status(status, "✍️ Copying text message...")
                 await sender.send_message(
@@ -2075,7 +2057,7 @@ async def help_command(client, message):
             "📖 **Help — Premium**\n\n"
 
             "🔗 **Links**\n"
-            "• Public `t.me` links — direct copying requires /setbot\n"
+            "• Public `t.me` links — send and receive instantly, no setup needed\n"
             "• Private / restricted files — connect your account with /login\n"
             "• Bot DM links — `t.me/BotName/123` or `t.me/BotName?start=XXX` (requires /login)\n\n"
 
@@ -2084,8 +2066,9 @@ async def help_command(client, message):
             "/qrlogin — connect by scanning a QR code\n"
             "/logout — disconnect your account\n\n"
 
-            "🤖 **Upload Bot**\n"
-            "/setbot `<token>` — register your own upload bot\n"
+            "🤖 **Personal Bot**\n"
+            "Public links and file uploads currently use the main bot.\n"
+            "/setbot `<token>` — register your own bot\n"
             "/rembot — remove your upload bot\n\n"
 
             "⚡ **Download Engine** _(Premium only)_\n"

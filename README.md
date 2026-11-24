@@ -13,7 +13,13 @@
 
 The QR code refreshes automatically and the attempt expires after five minutes. Use `/cancel_login` to cancel it. Keep the QR code private: anyone who scans and approves it can connect their account to the bot. QR login requires an existing logged-in Telegram app.
 
-Phone login remains available through `/login`. If the OTP does not arrive, use `/qrlogin`. Public links can still be used without connecting an account. Premium users may also need to register their upload bot with `/setbot`. The separate Telethon download engine still requires `/tlogin`.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:4bce01c185ef969f9afc30417aa93af80a215c046b00409000c6f054d23687e3 -->
+
+Phone login remains available through `/login`. If the OTP does not arrive, use `/qrlogin`. Public links can still be used without connecting an account. Public links and file uploads currently use the main bot. The separate Telethon download engine still requires `/tlogin`.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 
 <!-- /coderabbit-ai-generated:v1 -->
