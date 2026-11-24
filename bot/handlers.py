@@ -29,7 +29,7 @@ def _support_link() -> str:
 from bot.database import get_user, check_and_update_quota, get_setting, increment_quota, logout_user, remove_bot_token
 from bot.transfer import (
     download_media, upload_media, truncate_caption, apply_caption_filter, get_user_bot,
-    get_media_info, get_audio_tags, is_wav_media,
+    get_media_info, get_audio_tags,
     check_user_premium, split_file, split_video_ffmpeg,
     stop_user_bot,
     BOT_MAX_FILE_SIZE, PART_SAFE_SIZE,
@@ -97,12 +97,6 @@ def _get_msg_file_size(m) -> int:
     if photo and photo.sizes:
         return photo.sizes[-1].file_size
     return 0
-
-
-def _public_wav_document(message, link_type) -> bool:
-    return (link_type == "public" and is_wav_media(message)
-            and bool(getattr(message, "document", None))
-            and not getattr(message, "audio", None))
 
 
 # User session cache (userbot clients, keyed by user_id)
@@ -653,7 +647,7 @@ async def _handle_telethon_download(
         async def _dl_one_tl(m):
             try:
                 from bot.fasttelethon import download_file_fast
-                _ext = ".wav" if is_wav_media(m) else ((getattr(m.file, "ext", "") or "") if m.file else "")
+                _ext = (getattr(m.file, "ext", "") or "") if m.file else ""
                 _out = f"downloads/{user_id}_{m.id}{_ext}"
                 return await download_file_fast(tl_client, m, _out, _tl_album_progress)
             except StopTransmission:
@@ -717,10 +711,8 @@ async def _handle_telethon_download(
                         duration=dur, width=w, height=h,
                         supports_streaming=True,
                     ))
-                elif ext in (".mp3", ".m4a", ".flac", ".wav") and not _public_wav_document(m, _ltype):
+                elif ext in (".mp3", ".m4a", ".flac", ".wav"):
                     dur = int(getattr(m.file, "duration", 0) or 0)
-                    if ext == ".wav" and not dur:
-                        dur = (await get_media_info(path))[0]
                     perf = getattr(m.file, "performer", "") or ""
                     tit = getattr(m.file, "title", "") or ""
                     if not perf or not tit:
@@ -731,7 +723,6 @@ async def _handle_telethon_download(
                         duration=dur,
                         performer=perf or None,
                         title=tit or None,
-                        file_name=(getattr(m.file, "name", None) if ext == ".wav" else None),
                     ))
                 else:
                     fn = getattr(m.file, "name", None) or _os.path.basename(path)
@@ -772,7 +763,7 @@ async def _handle_telethon_download(
                     await upload_media(
                         upload_client, chat_id=user_id, path=path, caption=cap,
                         file_name=fn, duration=dur, width=w, height=h,
-                        force_document=_force_doc and (not is_wav_media(m) or _ltype == "public"),
+                        force_document=_force_doc,
                     )
         finally:
             for path in paths:
@@ -812,7 +803,7 @@ async def _handle_telethon_download(
                 pass
 
         from bot.fasttelethon import download_file_fast
-        _tl_ext = ".wav" if is_wav_media(m) else ((getattr(m.file, "ext", "") or "") if m.file else "")
+        _tl_ext = (getattr(m.file, "ext", "") or "") if m.file else ""
         _tl_out = f"downloads/{user_id}_{m.id}{_tl_ext}"
 
         await update_status(status, "📥 Downloading...")
@@ -827,7 +818,7 @@ async def _handle_telethon_download(
                 pass
             await update_status(status, "⚠️ Retrying with fallback method...")
             await asyncio.sleep(1)
-            path = await tl_client.download_media(m, file=_tl_out if is_wav_media(m) else "downloads/", progress_callback=_tl_progress)
+            path = await tl_client.download_media(m, file="downloads/", progress_callback=_tl_progress)
 
         if not path:
             await update_status(status, "❌ Download returned no data. Please try again.")
@@ -889,7 +880,7 @@ async def _handle_telethon_download(
             duration=duration, width=width, height=height,
             performer=performer, title=title_tag,
             progress=progress_bar, progress_args=(status, "📤 Uploading"),
-            force_document=_force_doc and (not is_wav_media(m) or _ltype == "public"),
+            force_document=_force_doc,
         )
 
         _large_handled = False
@@ -922,7 +913,7 @@ async def _handle_telethon_download(
                         "path": part_path, "caption": part_cap,
                         "file_name": part_fn, "progress_args": (status, f"📤 Uploading part {i}/{total_parts}"),
                         "duration": p_dur, "width": p_w, "height": p_h, "thumb": None,
-                        "force_document": True if is_wav_media(m) else upload_kwargs["force_document"],
+                        "wav_part": True,
                     }
                     await update_status(status, f"📤 Uploading part {i}/{total_parts}...")
 
@@ -1653,10 +1644,8 @@ async def download_handler(
                             duration=dur, width=w, height=h,
                             supports_streaming=True,
                         ))
-                    elif ext in (".mp3", ".m4a", ".flac", ".wav") and not _public_wav_document(m, _ltype):
+                    elif ext in (".mp3", ".m4a", ".flac", ".wav"):
                         dur       = getattr(getattr(m, "audio", None), "duration",  0)  or 0
-                        if ext == ".wav" and not dur:
-                            dur = (await get_media_info(path))[0]
                         performer = getattr(getattr(m, "audio", None), "performer", "") or ""
                         atitle    = getattr(getattr(m, "audio", None), "title",     "") or ""
                         if not performer or not atitle:
@@ -1668,7 +1657,6 @@ async def download_handler(
                             duration=dur,
                             performer=performer or None,
                             title=atitle or None,
-                            file_name=(getattr(getattr(m, "document", None) or getattr(m, "audio", None), "file_name", None) if ext == ".wav" else None),
                         ))
                     else:
                         fn = getattr(getattr(m, "document", None), "file_name", None)
@@ -1725,7 +1713,7 @@ async def download_handler(
                             chat_id=user_id, path=path, caption=cap,
                             file_name=fn, duration=dur, width=w, height=h,
                             performer=performer, title=atitle,
-                            force_document=(m.media == enums.MessageMediaType.DOCUMENT and (not is_wav_media(m) or _ltype == "public")),
+                            force_document=(m.media == enums.MessageMediaType.DOCUMENT),
                         )
             finally:
                 for path in paths:
@@ -1803,7 +1791,7 @@ async def download_handler(
                     duration=duration, width=width, height=height,
                     performer=performer, title=title,
                     progress=progress_bar, progress_args=(status, "📤 Uploading"),
-                    force_document=(m.media == enums.MessageMediaType.DOCUMENT and (not is_wav_media(m) or _ltype == "public")),
+                    force_document=(m.media == enums.MessageMediaType.DOCUMENT),
                 )
 
                 actual_size = os.path.getsize(path)
@@ -1869,7 +1857,7 @@ async def download_handler(
                                     "width":         p_w,
                                     "height":        p_h,
                                     "thumb":         part_thumb,
-                                    "force_document": True if is_wav_media(m) else upload_kwargs["force_document"],
+                                    "wav_part":      True,
                                 }
                                 await update_status(status, f"📤 Uploading part {i}/{total_parts}...")
 
