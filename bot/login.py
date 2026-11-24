@@ -122,11 +122,11 @@ async def start(client, message):
             elif has_bot:
                 status_line = "🤖 Bot set · ⚠️ Connect account for private links"
             elif logged_in:
-                status_line = "🔐 Account connected · ⚠️ Set up your bot for private links"
+                status_line = "🔐 Account connected · private links enabled"
             else:
-                status_line = "⚠️ Set up your bot and connect account for private links"
+                status_line = "⚠️ Connect your account for private links"
             if not has_bot:
-                buttons.append([InlineKeyboardButton("🤖 Set Up Upload Bot", callback_data="onboard_setbot")])
+                buttons.append([InlineKeyboardButton("🤖 Set Up Bot for Public Links", callback_data="onboard_setbot")])
             if not logged_in:
                 buttons.append([InlineKeyboardButton("🔐 Connect Account", callback_data="onboard_login")])
         else:
@@ -145,7 +145,7 @@ async def start(client, message):
             contact_buttons.append(InlineKeyboardButton("💬 Support Bot", url=_bot_config.SUPPORT_CHAT_LINK))
         if contact_buttons:
             buttons.append(contact_buttons)
-        needs_setup = is_premium and not (has_bot and logged_in)
+        needs_setup = is_premium and not logged_in
 
         try:
             await message.reply(
@@ -191,7 +191,7 @@ async def onboard_skip_bot(client, callback_query):
     try:
         await callback_query.message.edit_text(
             "✅ **You're all set!**\n\n"
-            "Send any public `t.me` link and the file will be delivered here.\n\n"
+            "Public links need a registered bot for direct copying.\n\n"
             "🔒 **For private or restricted links**, use /login to connect your account."
         )
     except Exception as e:
@@ -286,9 +286,9 @@ async def onboard_setbot(client, callback_query):
     login_states[user_id] = {"step": "AWAITING_BOT_TOKEN", "timestamp": time.time()}
     try:
         await callback_query.message.edit_text(
-            "🤖 **Set Up Your Upload Bot** _(for private links)_\n\n"
-            "This is only needed for **private or restricted** links.\n"
-            "Public links are already delivered here by the main bot.\n\n"
+            "🤖 **Set Up Your Bot** _(for public links)_\n\n"
+            "Your registered bot is used for direct copying of public links.\n"
+            "Private file uploads currently use the main bot.\n\n"
             "1. Open @BotFather → `/newbot`\n"
             "2. Choose a name and username\n"
             "3. Copy the token and paste it here\n\n"
@@ -697,17 +697,9 @@ async def _show_login_success(user_id: int, message: Message):
         )
         return
 
-    login_states[user_id] = {"step": "AWAITING_BOT_TOKEN", "timestamp": time.time()}
     await message.reply(
         "✅ **Account connected!**\n\n"
-        "One more step: register your upload bot.\n"
-        "This is required for downloading private / restricted links.\n\n"
-        "1. Open @BotFather → `/newbot`\n"
-        "2. Copy the token (e.g. `123456789:AABbCc...`)\n"
-        "3. Paste it here",
-        reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("⏭ Skip for now", callback_data="onboard_skip_bot")]
-        ])
+        "Private file uploads use the main bot. Public links still require /setbot for direct copying."
     )
 
 
@@ -794,7 +786,7 @@ async def rembot_command(client, message: Message):
     logger.info(f"Bot removed via /rembot: user={user_id}")
     await message.reply(
         "✅ Upload bot removed.\n\n"
-        "You won't be able to download anything until you run /setbot again."
+        "Public links require /setbot for direct copying."
     )
 
 

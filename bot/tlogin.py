@@ -187,14 +187,6 @@ async def setengine_command(client, message: Message):
                 "Use /tlogin to connect your account via Telethon."
             )
             return
-        if not user.get("bot_token"):
-            await message.reply(
-                "❌ **No upload bot registered.**\n\n"
-                "The Telethon engine uses Telethon only for **downloading**. "
-                "Uploading still goes through your personal upload bot.\n\n"
-                "Please run /setbot first, then switch engine."
-            )
-            return
 
     await set_download_engine(user_id, engine)
     logger.info(f"Engine set to '{engine}' for user={user_id}")
@@ -203,7 +195,7 @@ async def setengine_command(client, message: Message):
         await message.reply(
             "✅ **Fast engine activated.**\n\n"
             "Your downloads will now use the fast engine.\n"
-            "Uploads go through your registered bot (/setbot).\n\n"
+            "File uploads go through the main bot.\n\n"
             "Switch back anytime: `/setengine pyrogram`"
         )
     else:
@@ -393,8 +385,7 @@ async def _finish_tlogin(user_id: int, tl_client, message: Message):
     if current_engine != "telethon":
         engine_note = (
             "\n\n💡 To use Telethon as your download engine:\n"
-            "`/setengine telethon`\n"
-            "_(requires /setbot to be set up too)_"
+            "`/setengine telethon`"
         )
 
     await message.reply(
