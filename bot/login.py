@@ -2,7 +2,11 @@ import asyncio
 import time
 from pyrogram import filters, Client
 from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, LinkPreviewOptions
-from pyrogram.errors import SessionPasswordNeeded, PhoneCodeInvalid, PasswordHashInvalid
+from pyrogram.errors import (
+    SessionPasswordNeeded, PhoneCodeInvalid, PasswordHashInvalid,
+    AccessTokenExpired, AccessTokenInvalid, FloodWait, InternalServerError,
+    ServiceUnavailable,
+)
 import bot.config as _bot_config
 from bot.config import app, login_states, API_ID, API_HASH
 from bot.database import (
@@ -13,6 +17,22 @@ from bot.database import (
 from bot.transfer import validate_bot_token, stop_user_bot
 from bot.logger import logger
 from bot.link_utils import TG_LINK_HOST_RE
+
+
+def _bot_token_validation_error(error):
+    """Explain verification failures without exposing the submitted token."""
+    if isinstance(error, (AccessTokenInvalid, AccessTokenExpired)):
+        return "❌ Telegram rejected this bot token. Copy the full token from @BotFather and try again."
+    if isinstance(error, FloodWait):
+        return f"⏳ Telegram asked the bot to wait {error.value} seconds. Please wait, then send the token again."
+    if isinstance(error, (InternalServerError, ServiceUnavailable)):
+        return (
+            "⚠️ Telegram could not complete bot authorization. This error does not mean your token is invalid. "
+            "Please wait and send the token again."
+        )
+    if isinstance(error, (OSError, TimeoutError)):
+        return "⚠️ A network error occurred or token verification timed out. Please wait and send the token again."
+    return "⚠️ Could not verify the token. Please try again later or contact the bot owner."
 
 
 async def _cancel_state(state):
@@ -428,9 +448,9 @@ async def handle_login_steps(client, message: Message):
         try:
             me = await validate_bot_token(token)
         except Exception as e:
+            logger.warning("Bot token verification failed for user %s: %s", user_id, type(e).__name__)
             await status.edit_text(
-                f"❌ **Invalid token.** Telegram rejected it:\n`{e}`\n\n"
-                "Copy the full token from @BotFather and try again, or send /cancel_login to cancel."
+                _bot_token_validation_error(e) + "\n\nSend /cancel_login to cancel."
             )
             return
 
@@ -462,9 +482,9 @@ async def handle_login_steps(client, message: Message):
         try:
             me = await validate_bot_token(token)
         except Exception as e:
+            logger.warning("Bot token verification failed during onboarding for user %s: %s", user_id, type(e).__name__)
             await status.edit_text(
-                f"❌ **Invalid token.** Telegram rejected it:\n`{e}`\n\n"
-                "Copy the full token from @BotFather and try again, or tap Skip.",
+                _bot_token_validation_error(e) + "\n\nOr tap Skip for now.",
                 reply_markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton("⏭ Skip for now", callback_data="onboard_skip_bot")]
                 ])
