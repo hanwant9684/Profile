@@ -14,11 +14,11 @@ logger = logging.getLogger(__name__)
 
 # ── Plan definitions ──────────────────────────────────────────────────────────
 PLANS: dict[str, dict] = {
-    "10":  {"days": 10,  "usd": 3.69,  "inr": 299,  "label": "10 days"},
-    "30":  {"days": 30,  "usd": 4.99,  "inr": 399,  "label": "30 days"},
-    "60":  {"days": 60,  "usd": 9.99,  "inr": 799,  "label": "60 days"},
-    "90":  {"days": 90,  "usd": 14.99, "inr": 1199, "label": "90 days"},
-    "365": {"days": 365, "usd": 54.99, "inr": 4499, "label": "365 days"},
+    "10":  {"days": 10,  "usd": 4.99,  "inr": 399,  "label": "10 days"},
+    "30":  {"days": 30,  "usd": 7.99,  "inr": 699,  "label": "30 days"},
+    "60":  {"days": 60,  "usd": 15.99,  "inr": 1399,  "label": "60 days"},
+    "90":  {"days": 90,  "usd": 23.99, "inr": 2099, "label": "90 days"},
+    "365": {"days": 365, "usd": 99.99, "inr": 7099, "label": "365 days"},
 }
 
 # ── Env vars ──────────────────────────────────────────────────────────────────
@@ -226,7 +226,7 @@ def paypal_total(base_usd: float) -> float:
       $0.45 fixed fee + 10% of the base price.
     Rounded to 2 decimal places.
     """
-    return round(base_usd * 1.10 + 0.45, 2)
+    return round(base_usd * 1.01 + 0.45, 2)
 
 
 async def create_paypal_order(user_id: int, days: int, charge_amount: float | None = None) -> dict:
