@@ -226,7 +226,7 @@ def paypal_total(base_usd: float) -> float:
       $0.45 fixed fee + 10% of the base price.
     Rounded to 2 decimal places.
     """
-    return round(base_usd * 1.01 + 0.45, 2)
+    return round(base_usd * 1.10 + 0.45, 2)
 
 
 async def create_paypal_order(user_id: int, days: int, charge_amount: float | None = None) -> dict:
