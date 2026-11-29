@@ -27,7 +27,7 @@ from bot.config import (
 )
 from bot.payments import PLANS, create_zapupi_payment, create_oxapay_invoice, create_paypal_order, paypal_total
 from bot.database import get_user
-from bot.stars import stars_price
+from bot.payments import stars_price
 
 
 def _support_link() -> str:
