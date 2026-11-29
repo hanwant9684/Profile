@@ -51,6 +51,7 @@ Preferred communication style: Simple, everyday language.
 | `bot/batch.py` | `/batch` and `/mlinks` commands (Premium bulk download), `/cancelbatch` |
 | `bot/login.py` | User onboarding, terms acceptance, and Telegram session authentication |
 | `bot/admin.py` | Owner-only commands for stats, user management, and process control |
+| `bot/filetypes.py` | `/filetypes`: per-user ON/OFF buttons for video, audio, photo, document, voice, video note, GIF, sticker, text. Disabled types are skipped in single links, `/batch`, `/mlinks`, albums and direct extraction |
 | `bot/info.py` | User info and quota display commands |
 | `bot/cloud_backup.py` | GitHub cloud backup - auto restore on startup, periodic backups, critical change backups |
 | `bot/ads.py` | Advertisement handling |

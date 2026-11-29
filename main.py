@@ -39,6 +39,7 @@ async def main():
     import bot.admin
     import bot.info
     import bot.caption_filter
+    import bot.filetypes  # /filetypes — per-user file type filter
     import bot.payment_handlers  # auto-payment inline-keyboard handlers
 
     print("Initializing database...")
