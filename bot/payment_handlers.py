@@ -79,7 +79,7 @@ def _manual_methods_available() -> bool:
 
 def _stars_price_suffix(days: str) -> str:
     price = stars_price(days)
-    return f" / ⭐ {price}" if price is not None else ""
+    return f" / ⭐ {price} Stars" if price is not None else ""
 
 
 def _plan_keyboard() -> InlineKeyboardMarkup:
@@ -107,7 +107,7 @@ def _method_keyboard(days: str) -> InlineKeyboardMarkup:
     price = stars_price(days)
     if price is not None:
         rows.append([InlineKeyboardButton(
-            f"⭐ Telegram Stars — {price}", callback_data=f"pay_stars_{days}"
+            f"⭐ Telegram Stars — {price} Stars", callback_data=f"pay_stars_{days}"
         )])
 
     # Crypto — Oxapay
