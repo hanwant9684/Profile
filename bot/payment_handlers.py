@@ -198,7 +198,7 @@ def _plan_text() -> str:
         "💎 **Premium Plans**\n\n"
         "✅ **What you get:**\n"
         "• ♾ Unlimited downloads\n"
-        "• 📦 Batch up to 1000 files (/batch)\n"
+        "• 📦 Batch up to 100 files (/batch)\n"
         "• 🔗 Multi-link download up to 50 links (/mlinks)\n"
         "• 🖼 Full album support\n"
         "• 📁 File type filter — download only the types you want (/filetypes)\n"
