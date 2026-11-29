@@ -15,7 +15,7 @@ def _filter_line(user) -> str:
     return "" if allowed is None else f"🎯 File types: {describe_allowed(allowed)}\n"
 
 
-MAX_BATCH = 1000
+MAX_BATCH = 100
 
 
 # Link parsing helpers
