@@ -379,7 +379,7 @@ async def login_start(client, message):
         "myinfo", "setrole", "download", "upgrade", "broadcast", "ban", "unban",
         "settings", "set_force_sub", "userinfo",
         "help", "batch", "mlinks", "stats", "killall", "premium_users",
-        "setbot", "rembot", "caprem", "capadd",
+        "setbot", "rembot", "caprem", "capadd", "filetypes",
     ])
     & ~filters.regex(TG_LINK_HOST_RE)
 )

@@ -61,6 +61,9 @@ async def _evict_user_bot(user_id: int) -> None:
     except Exception:
         pass
 from bot.log_channel import log_download
+from bot.filetypes import (
+    FILTERED, parse_allowed, classify_pyro, classify_telethon, label_for,
+)
 
 
 PREMIUM_MAX_FILE_SIZE = 4_000_000_000
@@ -86,6 +89,52 @@ _DOWNLOADABLE_TYPES = {
     enums.MessageMediaType.VOICE,
     enums.MessageMediaType.VIDEO_NOTE,
 }
+
+
+async def _copy_filtered_album(extract_client, user_id, chat_id, msg_id,
+                               allowed, cap_filters, cap_append):
+    """Direct-extract only the allowed files of an album (server-side, no download).
+
+    Re-sends the allowed items as a (smaller) album using their file_ids.  If that
+    fails, falls back to copying them one by one.  Returns how many were sent.
+    """
+    from pyrogram.types import (
+        InputMediaPhoto, InputMediaVideo, InputMediaAudio, InputMediaDocument,
+    )
+    group = await extract_client.get_media_group(chat_id, msg_id)
+    kept = [m for m in group if classify_pyro(m) in allowed]
+    if not kept:
+        return 0
+
+    # Albums keep their caption on one item — carry it to the first kept item.
+    group_caption = next((m.caption for m in group if m.caption), "") or ""
+    first_cap = truncate_caption(apply_caption_filter(group_caption, cap_filters, cap_append))
+
+    media = []
+    for i, m in enumerate(kept):
+        cap = first_cap if i == 0 else ""
+        if m.photo:
+            media.append(InputMediaPhoto(m.photo.file_id, caption=cap))
+        elif m.video:
+            media.append(InputMediaVideo(m.video.file_id, caption=cap))
+        elif m.audio:
+            media.append(InputMediaAudio(m.audio.file_id, caption=cap))
+        elif m.document:
+            media.append(InputMediaDocument(m.document.file_id, caption=cap))
+
+    if len(kept) > 1 and len(media) == len(kept):
+        try:
+            await extract_client.send_media_group(user_id, media)
+            return len(kept)
+        except Exception as e:
+            logging.warning(f"Filtered album send_media_group failed ({e}); copying one by one")
+
+    for i, m in enumerate(kept):
+        await extract_client.copy_message(
+            chat_id=user_id, from_chat_id=chat_id, message_id=m.id,
+            caption=first_cap if i == 0 else "",
+        )
+    return len(kept)
 
 
 def _get_msg_file_size(m) -> int:
@@ -594,6 +643,22 @@ async def _handle_telethon_download(
     if not msg.media and not getattr(msg, "message", None):
         await update_status(status, "❌ No downloadable content found at this link.")
         return None
+
+    # ---- File-type filter (/filetypes) ----
+    _allowed_types = parse_allowed(user)
+    if _allowed_types is not None:
+        _kept = [m for m in messages if classify_telethon(m) in _allowed_types]
+        if not _kept:
+            _names = sorted({label_for(classify_telethon(m)) for m in messages})
+            await update_status(
+                status,
+                f"⏭ **Skipped** — {', '.join(_names)} is turned off in /filetypes."
+            )
+            return FILTERED
+        messages = _kept
+        if msg not in messages:
+            msg = messages[0]
+    # ---- End file-type filter ----
 
     # Get upload client (Pyrogram user_bot — same as Pyrogram path)
     is_premium_user = user.get("role") in ("premium", "admin", "owner")
@@ -1394,6 +1459,21 @@ async def download_handler(
         else:
             messages = [msg]
 
+        # ---- File-type filter (/filetypes) ----
+        _allowed_types = parse_allowed(user)
+        _orig_count = len(messages)
+        if _allowed_types is not None:
+            _kept = [m for m in messages if classify_pyro(m) in _allowed_types]
+            if not _kept:
+                _names = sorted({label_for(classify_pyro(m)) for m in messages})
+                await update_status(
+                    status,
+                    f"⏭ **Skipped** — {', '.join(_names)} is turned off in /filetypes."
+                )
+                return FILTERED
+            messages = _kept
+        # ---- End file-type filter ----
+
         if not skip_quota and user.get("role", "free") == "free" and len(messages) > 1:
             from bot.database import DAILY_LIMIT, MONTHLY_LIMIT
             from datetime import datetime as _dt
@@ -1447,7 +1527,13 @@ async def download_handler(
             media_group_id = getattr(msg, "media_group_id", None)
             try:
                 await update_status(status, "🚀 Extracting directly...")
-                if media_group_id:
+                if media_group_id and len(messages) != _orig_count:
+                    # Some album items are filtered out — extract only the allowed ones.
+                    await _copy_filtered_album(
+                        _extract_client, user_id, chat_id, msg_id,
+                        _allowed_types, _cap_filters, _cap_append,
+                    )
+                elif media_group_id:
                     if _cap_filters or _cap_append:
                         # Only the first item carries the caption — that's how Telegram albums work.
                         # Subsequent items get an empty string so no hidden per-file captions appear.
@@ -2079,6 +2165,9 @@ async def help_command(client, message):
             "🔗 **Multi-link**\n"
             "/mlinks — paste up to 50 links at once\n\n"
 
+            "📁 **File Types**\n"
+            "/filetypes — choose which file types to download / extract (video, audio, photo…)\n\n"
+
             "✏️ **Caption Tools**\n"
             "/capadd `set <text>` — append text to every caption\n"
             "/capadd `del` — remove appended text\n"
@@ -2102,6 +2191,9 @@ async def help_command(client, message):
             "/login — connect your Telegram account\n"
             "/qrlogin — connect by scanning a QR code\n"
             "/logout — disconnect your account\n\n"
+
+            "📁 **File Types**\n"
+            "/filetypes — choose which file types to download / extract\n\n"
 
             "📊 **Quota**\n"
             "Free plan: 2 files/day · 5 files/month\n\n"

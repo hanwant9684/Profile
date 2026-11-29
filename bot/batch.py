@@ -6,7 +6,16 @@ from pyrogram import filters
 from bot.config import app, batch_cancel_flags, batch_sessions, cancel_flags
 from bot.database import get_user
 from bot.transfer import get_user_bot
+from bot.filetypes import parse_allowed, describe_allowed
 from bot.link_utils import TG_LINK_HOST_RE, normalize_telegram_link
+
+
+def _filter_line(user) -> str:
+    allowed = parse_allowed(user)
+    return "" if allowed is None else f"🎯 File types: {describe_allowed(allowed)}\n"
+
+
+MAX_BATCH = 1000
 
 
 # Link parsing helpers
@@ -104,8 +113,8 @@ async def batch_handler(client, message):
 
     if second_arg.isdigit():
         count = int(second_arg)
-        if not 1 <= count <= 100:
-            await message.reply("⚠️ Count must be between 1 and 100.")
+        if not 1 <= count <= MAX_BATCH:
+            await message.reply(f"⚠️ Count must be between 1 and {MAX_BATCH}.")
             return
         end_id = start_id + count - 1
     else:
@@ -122,18 +131,19 @@ async def batch_handler(client, message):
         if start_id > end_id:
             start_id, end_id = end_id, start_id
         count = end_id - start_id + 1
-        if count > 100:
-            await message.reply("⚠️ Maximum 50 files per batch.")
+        if count > MAX_BATCH:
+            await message.reply(f"⚠️ Maximum {MAX_BATCH} files per batch.")
             return
 
     status = await message.reply(
-        f"🚀 **Batch started** — {count} item(s)\n\n"
-        f"✅ Done: 0 | ❌ Skipped: 0\n\n"
+        f"🚀 **Batch started** — {count} item(s)\n"
+        f"{_filter_line(user)}\n"
+        f"✅ Done: 0 | ❌ Skipped: 0 | ⏭ Filtered: 0\n\n"
         f"/cancel — stop current · /cancelbatch — stop all"
     )
 
     processed_albums = set()
-    done = skipped = 0
+    done = skipped = filtered = 0
     batch_sessions.add(user_id)
 
     ids = list(range(start_id, end_id + 1))
@@ -143,7 +153,7 @@ async def batch_handler(client, message):
                 batch_cancel_flags.discard(user_id)
                 await status.edit_text(
                     f"🛑 **Batch cancelled**\n\n"
-                    f"✅ Done: {done} | ❌ Skipped: {skipped}"
+                    f"✅ Done: {done} | ❌ Skipped: {skipped} | ⏭ Filtered: {filtered}"
                 )
                 return
 
@@ -151,7 +161,7 @@ async def batch_handler(client, message):
             try:
                 await status.edit_text(
                     f"📥 **Batch** — item {idx}/{count}\n\n"
-                    f"✅ Done: {done} | ❌ Skipped: {skipped}\n"
+                    f"✅ Done: {done} | ❌ Skipped: {skipped} | ⏭ Filtered: {filtered}\n"
                     f"🔗 `{link}`"
                 )
             except Exception:
@@ -171,7 +181,7 @@ async def batch_handler(client, message):
                     try:
                         await status.edit_text(
                             f"🛑 **Batch stopped — session expired**\n\n"
-                            f"✅ Done: {done} | ❌ Skipped: {skipped}\n\n"
+                            f"✅ Done: {done} | ❌ Skipped: {skipped} | ⏭ Filtered: {filtered}\n\n"
                             f"Your Telegram session expired or was revoked.\n"
                             f"Please /login again, then restart the batch."
                         )
@@ -180,6 +190,8 @@ async def batch_handler(client, message):
                     return
                 elif result == "ALBUM_DEDUP":
                     pass
+                elif result == "FILTERED":
+                    filtered += 1
                 elif result is not None:
                     done += 1
                     if mid != ids[-1]:
@@ -206,7 +218,7 @@ async def batch_handler(client, message):
         try:
             await status.edit_text(
                 f"✅ **Batch complete!**\n\n"
-                f"📋 Total: {count} | ✅ Done: {done} | ❌ Skipped: {skipped}"
+                f"📋 Total: {count} | ✅ Done: {done} | ❌ Skipped: {skipped} | ⏭ Filtered: {filtered}"
             )
         except Exception:
             pass
@@ -273,13 +285,14 @@ async def mlinks_handler(client, message):
     count = len(links)
 
     status = await message.reply(
-        f"🚀 **Multi-link** — {count} link(s)\n\n"
-        f"✅ Done: 0 | ❌ Skipped: 0\n\n"
+        f"🚀 **Multi-link** — {count} link(s)\n"
+        f"{_filter_line(user)}\n"
+        f"✅ Done: 0 | ❌ Skipped: 0 | ⏭ Filtered: 0\n\n"
         f"/cancel — stop current · /cancelbatch — stop all"
     )
 
     processed_albums = set()
-    done = skipped = 0
+    done = skipped = filtered = 0
     batch_sessions.add(user_id)
 
     try:
@@ -288,14 +301,14 @@ async def mlinks_handler(client, message):
                 batch_cancel_flags.discard(user_id)
                 await status.edit_text(
                     f"🛑 **Cancelled**\n\n"
-                    f"✅ Done: {done} | ❌ Skipped: {skipped}"
+                    f"✅ Done: {done} | ❌ Skipped: {skipped} | ⏭ Filtered: {filtered}"
                 )
                 return
 
             try:
                 await status.edit_text(
                     f"📥 **Multi-link** — link {idx}/{count}\n\n"
-                    f"✅ Done: {done} | ❌ Skipped: {skipped}\n"
+                    f"✅ Done: {done} | ❌ Skipped: {skipped} | ⏭ Filtered: {filtered}\n"
                     f"🔗 `{link}`"
                 )
             except Exception:
@@ -315,7 +328,7 @@ async def mlinks_handler(client, message):
                     try:
                         await status.edit_text(
                             f"🛑 **Stopped — session expired**\n\n"
-                            f"✅ Done: {done} | ❌ Skipped: {skipped}\n\n"
+                            f"✅ Done: {done} | ❌ Skipped: {skipped} | ⏭ Filtered: {filtered}\n\n"
                             f"Your Telegram session expired or was revoked.\n"
                             f"Please /login again, then restart."
                         )
@@ -324,6 +337,8 @@ async def mlinks_handler(client, message):
                     return
                 elif result == "ALBUM_DEDUP":
                     pass
+                elif result == "FILTERED":
+                    filtered += 1
                 elif result is not None:
                     done += 1
                     if idx < count:
@@ -350,7 +365,7 @@ async def mlinks_handler(client, message):
         try:
             await status.edit_text(
                 f"✅ **Done!**\n\n"
-                f"📋 Total: {count} | ✅ Done: {done} | ❌ Skipped: {skipped}"
+                f"📋 Total: {count} | ✅ Done: {done} | ❌ Skipped: {skipped} | ⏭ Filtered: {filtered}"
             )
         except Exception:
             pass

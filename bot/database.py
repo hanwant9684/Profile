@@ -78,6 +78,7 @@ async def init_db():
                 await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS caption_append TEXT")
                 await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS telethon_session_string TEXT")
                 await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS download_engine TEXT DEFAULT 'pyrogram'")
+                await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS allowed_file_types TEXT")
                 await conn.execute("ALTER TABLE users DROP COLUMN IF EXISTS ads_today")
                 await conn.execute("ALTER TABLE users DROP COLUMN IF EXISTS last_ad_date")
                 await conn.execute("ALTER TABLE users DROP COLUMN IF EXISTS download_channel_id")
@@ -325,6 +326,24 @@ async def save_caption_append(user_id: int, append_text: str):
         logger.debug(f"Saved caption_append for user {user_id}")
     except Exception as e:
         logger.error(f"Error saving caption_append for {user_id}: {e}")
+
+
+async def save_allowed_file_types(user_id: int, types_list):
+    """Store the file types a user wants to receive.
+
+    ``None`` (or an empty list) means "all types allowed" and is stored as NULL.
+    """
+    import json
+    try:
+        value = json.dumps(list(types_list)) if types_list else None
+        async with pool.acquire() as conn:
+            await conn.execute(
+                'UPDATE users SET allowed_file_types = $1, updated_at = $2 WHERE telegram_id = $3',
+                value, datetime.now(), int(user_id)
+            )
+        logger.debug(f"Saved allowed_file_types for user {user_id}: {types_list}")
+    except Exception as e:
+        logger.error(f"Error saving allowed_file_types for {user_id}: {e}")
 
 
 async def save_phone_number(user_id, phone_number: str):
