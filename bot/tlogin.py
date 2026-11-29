@@ -58,6 +58,10 @@ async def tlogin_start(client, message: Message):
     if not user:
         await message.reply("Please run /start first.")
         return
+    from bot.config import login_states
+    if login_states.get(user_id, {}).get("step") in ("QR", "QR_PASSWORD", "QR_VERIFYING"):
+        await message.reply("Finish or cancel /qrlogin with /cancel_login first.")
+        return
 
     if not _is_premium(user):
         await message.reply(
@@ -236,7 +240,7 @@ async def cancel_tlogin(client, message: Message):
 @app.on_message(
     filters.private & filters.text
     & ~filters.command([
-        "start", "login", "logout", "cancel", "cancelbatch", "cancel_login",
+        "start", "login", "qrlogin", "logout", "cancel", "cancelbatch", "cancel_login",
         "tlogin", "tlogout", "setengine", "cancel_tlogin",
         "myinfo", "setrole", "download", "upgrade", "broadcast", "ban", "unban",
         "settings", "set_force_sub", "userinfo",

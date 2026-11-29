@@ -52,7 +52,7 @@ async def validate_bot_token(bot_token: str):
         bot_token=bot_token,
         in_memory=True,
         no_updates=True,
-        workers=20,
+        workers=4,
     )
     try:
         await asyncio.wait_for(probe.start(), timeout=20)
@@ -105,7 +105,7 @@ async def get_user_bot(user_id: int):
             in_memory=True,
             no_updates=True,
             sleep_threshold=30,
-            workers=20,
+            workers=4,
         )
         try:
             await asyncio.wait_for(client.start(), timeout=30)
@@ -409,6 +409,7 @@ async def _send_by_ext(
     force_document: bool = False,
     performer: str = "",
     title: str = "",
+    wav_part: bool = False,
 ):
     if not force_document and ext in (".mp4", ".mkv", ".mov", ".avi", ".webm"):
         return await client.send_video(
@@ -418,7 +419,7 @@ async def _send_by_ext(
         )
     elif ext == ".gif":
         return await client.send_animation(chat_id, path, **kw)
-    elif ext in (".mp3", ".m4a", ".flac"):
+    elif ext in (".mp3", ".m4a", ".flac", ".wav") and not (ext == ".wav" and wav_part):
         return await client.send_audio(
             chat_id, path,
             thumb=thumb, duration=duration, file_name=file_name,
@@ -454,6 +455,7 @@ async def upload_media(
     force_document: bool = False,
     performer: str = "",
     title: str = "",
+    wav_part: bool = False,
 ):
     """
     Upload a local file to Telegram via the user's own bot and return the
@@ -479,6 +481,7 @@ async def upload_media(
                 force_document=force_document,
                 performer=performer,
                 title=title,
+                wav_part=wav_part,
             )
         except StopTransmission:
             raise
