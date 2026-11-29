@@ -27,6 +27,7 @@ from bot.config import (
 )
 from bot.payments import PLANS, create_zapupi_payment, create_oxapay_invoice, create_paypal_order, paypal_total
 from bot.database import get_user
+from bot.payments import stars_price
 
 
 def _support_link() -> str:
@@ -96,6 +97,12 @@ def _method_keyboard(days: str) -> InlineKeyboardMarkup:
         rows.append([InlineKeyboardButton(
             f"🇮🇳 UPI / India — ₹{p['inr']}",
             callback_data=f"pay_zapupi_{days}"
+        )])
+
+    price = stars_price(days)
+    if price is not None:
+        rows.append([InlineKeyboardButton(
+            f"⭐ Telegram Stars — {price} Stars", callback_data=f"pay_stars_{days}"
         )])
 
     # Crypto — Oxapay
@@ -243,6 +250,7 @@ async def on_plan_selected(client, cq: CallbackQuery):
     payment_configured = (
         any(_gateway_ok(g) for g in ("zapupi", "oxapay", "paypal"))
         or _manual_methods_available()
+        or stars_price(days) is not None
     )
     if not payment_configured:
         await cq.edit_message_text(
