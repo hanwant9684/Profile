@@ -226,7 +226,7 @@ async def upgrade_command(client, message: Message):
                 pass
         await message.reply(
             f"✅ You already have **Premium**!{expiry_str}\n\n"
-            "To extend your subscription,\n👇 pick a plan below:",
+            "To extend your subscription, pick a plan",
             reply_markup=_plan_keyboard(),
             link_preview_options=LinkPreviewOptions(is_disabled=True),
         )
