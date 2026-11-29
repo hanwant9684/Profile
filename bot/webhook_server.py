@@ -111,7 +111,7 @@ async def _upgrade_and_notify(user_id: int, days: int, gateway: str, dedup_key: 
                     f"✅ Your account has been upgraded to **Premium** for **{days} days**.\n\n"
                     f"You now have:\n"
                     f"• ♾ Unlimited downloads\n"
-                    f"• 📦 Batch up to 1000 files (/batch)\n"
+                    f"• 📦 Batch up to 100 files (/batch)\n"
                     f"• 🔗 Multi-link download up to 50 links (/mlinks)\n"
                     f"• 🖼 Full album support\n"
                     f"• 📁 File type filter (/filetypes)\n"
