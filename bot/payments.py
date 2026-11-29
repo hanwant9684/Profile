@@ -21,11 +21,11 @@ logger = logging.getLogger(__name__)
 
 # ── Plan definitions ──────────────────────────────────────────────────────────
 PLANS: dict[str, dict] = {
-    "10":  {"days": 10,  "usd": 3.99,  "inr": 399,  "label": "10 days"},
-    "30":  {"days": 30,  "usd": 5.99,  "inr": 599,  "label": "30 days"},
-    "60":  {"days": 60,  "usd": 11.99,  "inr": 1199,  "label": "60 days"},
-    "90":  {"days": 90,  "usd": 17.99, "inr": 1799, "label": "90 days"},
-    "365": {"days": 365, "usd": 70.99, "inr": 7099, "label": "365 days"},
+    "10":  {"days": 10,  "usd": 3.99,  "inr": 399,  "stars": 300,  "label": "10 days"},
+    "30":  {"days": 30,  "usd": 5.99,  "inr": 599,  "stars": 500,  "label": "30 days"},
+    "60":  {"days": 60,  "usd": 11.99, "inr": 1199, "stars": 1000, "label": "60 days"},
+    "90":  {"days": 90,  "usd": 17.99, "inr": 1799, "stars": 1500, "label": "90 days"},
+    "365": {"days": 365, "usd": 70.99, "inr": 7099, "stars": 6000, "label": "365 days"},
 }
 
 # ── Env vars ──────────────────────────────────────────────────────────────────
@@ -341,18 +341,10 @@ async def capture_paypal_order(paypal_order_id: str) -> dict:
 
 
 # ── Telegram Stars ───────────────────────────────────────────────────────────
-DEFAULT_STARS_PRICES = {
-    "10": 500,
-    "30": 1000,
-    "60": 1500,
-    "90": 2000,
-    "365": 10000,
-}
-
-
 def stars_price(days: str) -> int | None:
     """Use the plan default unless an environment override is supplied."""
-    value = os.environ.get(f"STARS_PRICE_{days}", str(DEFAULT_STARS_PRICES.get(days, ""))).strip()
+    default = PLANS.get(days, {}).get("stars", "")
+    value = os.environ.get(f"STARS_PRICE_{days}", str(default)).strip()
     if not value.isascii() or not value.isdigit():
         return None
     amount = int(value)
