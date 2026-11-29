@@ -14,11 +14,11 @@ logger = logging.getLogger(__name__)
 
 # ── Plan definitions ──────────────────────────────────────────────────────────
 PLANS: dict[str, dict] = {
-    "10":  {"days": 10,  "usd": 4.99,  "inr": 399,  "label": "10 days"},
-    "30":  {"days": 30,  "usd": 7.99,  "inr": 699,  "label": "30 days"},
-    "60":  {"days": 60,  "usd": 15.99,  "inr": 1399,  "label": "60 days"},
-    "90":  {"days": 90,  "usd": 23.99, "inr": 2099, "label": "90 days"},
-    "365": {"days": 365, "usd": 99.99, "inr": 7099, "label": "365 days"},
+    "10":  {"days": 10,  "usd": 3.99,  "inr": 399,  "label": "10 days"},
+    "30":  {"days": 30,  "usd": 5.99,  "inr": 599,  "label": "30 days"},
+    "60":  {"days": 60,  "usd": 11.99,  "inr": 1199,  "label": "60 days"},
+    "90":  {"days": 90,  "usd": 17.99, "inr": 1799, "label": "90 days"},
+    "365": {"days": 365, "usd": 70.99, "inr": 7099, "label": "365 days"},
 }
 
 # ── Env vars ──────────────────────────────────────────────────────────────────
