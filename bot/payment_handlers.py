@@ -77,11 +77,16 @@ def _manual_methods_available() -> bool:
     ))
 
 
+def _stars_price_suffix(days: str) -> str:
+    price = stars_price(days)
+    return f" / ⭐ {price} Stars" if price is not None else ""
+
+
 def _plan_keyboard() -> InlineKeyboardMarkup:
     """Inline keyboard showing all available plans."""
     buttons = []
     for key, p in PLANS.items():
-        label = f"{'🔥 ' if key == '365' else '⚡ '}{p['label']}  —  ${p['usd']:.2f}  /  ₹{p['inr']}"
+        label = f"{'🔥 ' if key == '365' else '⚡ '}{p['label']}  —  ${p['usd']:.2f}  /  ₹{p['inr']}{_stars_price_suffix(key)}"
         buttons.append([InlineKeyboardButton(label, callback_data=f"upg_plan_{key}")])
     buttons.append([InlineKeyboardButton("❌ Cancel", callback_data="upg_cancel")])
     return InlineKeyboardMarkup(buttons)
@@ -192,11 +197,11 @@ def _plan_text() -> str:
     return (
         "💎 **Premium Plans**\n\n"
         "⚡ **Standard**\n"
-        f"🔸 {PLANS['10']['label']} — ${PLANS['10']['usd']:.2f} / ₹{PLANS['10']['inr']}\n"
-        f"🔸 {PLANS['30']['label']} — ${PLANS['30']['usd']:.2f} / ₹{PLANS['30']['inr']}\n"
-        f"🔸 {PLANS['60']['label']} — ${PLANS['60']['usd']:.2f} / ₹{PLANS['60']['inr']}\n"
-        f"🔸 {PLANS['90']['label']} — ${PLANS['90']['usd']:.2f} / ₹{PLANS['90']['inr']}\n\n"
-        f"🔥 **{PLANS['365']['label']} — ${PLANS['365']['usd']:.2f} / ₹{PLANS['365']['inr']}**\n\n"
+        f"🔸 {PLANS['10']['label']} — ${PLANS['10']['usd']:.2f} / ₹{PLANS['10']['inr']}{_stars_price_suffix('10')}\n"
+        f"🔸 {PLANS['30']['label']} — ${PLANS['30']['usd']:.2f} / ₹{PLANS['30']['inr']}{_stars_price_suffix('30')}\n"
+        f"🔸 {PLANS['60']['label']} — ${PLANS['60']['usd']:.2f} / ₹{PLANS['60']['inr']}{_stars_price_suffix('60')}\n"
+        f"🔸 {PLANS['90']['label']} — ${PLANS['90']['usd']:.2f} / ₹{PLANS['90']['inr']}{_stars_price_suffix('90')}\n\n"
+        f"🔥 **{PLANS['365']['label']} — ${PLANS['365']['usd']:.2f} / ₹{PLANS['365']['inr']}{_stars_price_suffix('365')}**\n\n"
         "✅ **What you get:**\n"
         "• ♾ Unlimited downloads\n"
         "• 📦 Batch up to 50 files\n"
@@ -264,7 +269,7 @@ async def on_plan_selected(client, cq: CallbackQuery):
 
     text = (
         f"💎 **{p['label']} Plan**\n\n"
-        f"💵 **Price:** ${p['usd']:.2f} USD  /  ₹{p['inr']} INR\n\n"
+        f"💵 **Price:** ${p['usd']:.2f} USD  /  ₹{p['inr']} INR{_stars_price_suffix(days)}\n\n"
         f"👇 **Choose your payment method:**"
     )
     if _manual_methods_available():
