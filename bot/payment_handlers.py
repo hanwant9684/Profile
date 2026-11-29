@@ -92,17 +92,17 @@ def _method_keyboard(days: str) -> InlineKeyboardMarkup:
     p = PLANS[days]
     rows = []
 
-    price = stars_price(days)
-    if price is not None:
-        rows.append([InlineKeyboardButton(
-            f"⭐ Telegram Stars — {price} Stars", callback_data=f"pay_stars_{days}"
-        )])
-
     # UPI / India — ZapUPI (supports GPay, PhonePe, Paytm, BHIM, net banking)
     if _gateway_ok("zapupi"):
         rows.append([InlineKeyboardButton(
             f"🇮🇳 UPI / India — ₹{p['inr']}",
             callback_data=f"pay_zapupi_{days}"
+        )])
+
+    price = stars_price(days)
+    if price is not None:
+        rows.append([InlineKeyboardButton(
+            f"⭐ Telegram Stars — {price} Stars", callback_data=f"pay_stars_{days}"
         )])
 
     # Crypto — Oxapay

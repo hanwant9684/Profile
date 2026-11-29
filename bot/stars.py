@@ -14,10 +14,18 @@ from bot.payments import PLANS
 
 log = logging.getLogger(__name__)
 
+DEFAULT_STARS_PRICES = {
+    "10": 500,
+    "30": 1000,
+    "60": 1500,
+    "90": 2000,
+    "365": 10000,
+}
+
 
 def stars_price(days: str) -> int | None:
-    """An unset or invalid price disables Stars for this plan."""
-    value = os.environ.get(f"STARS_PRICE_{days}", "").strip()
+    """Use the plan default unless an environment override is supplied."""
+    value = os.environ.get(f"STARS_PRICE_{days}", str(DEFAULT_STARS_PRICES.get(days, ""))).strip()
     if not value.isascii() or not value.isdigit():
         return None
     amount = int(value)
