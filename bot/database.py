@@ -128,6 +128,19 @@ async def init_db():
                     processed_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
                 )
             ''')
+            await conn.execute('''
+                CREATE TABLE IF NOT EXISTS stars_orders (
+                    payload TEXT PRIMARY KEY,
+                    telegram_id BIGINT NOT NULL,
+                    plan_days INTEGER NOT NULL,
+                    stars INTEGER NOT NULL CHECK (stars > 0),
+                    status TEXT NOT NULL DEFAULT 'created',
+                    checkout_id TEXT,
+                    charge_id TEXT UNIQUE,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    paid_at TIMESTAMPTZ
+                )
+            ''')
             # Prune entries older than 30 days to prevent unbounded growth
             await conn.execute(
                 "DELETE FROM payment_dedup WHERE processed_at < NOW() - INTERVAL '30 days'"
