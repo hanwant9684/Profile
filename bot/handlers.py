@@ -202,8 +202,7 @@ async def _cleanup_loop():
 
         expired_logins = [
             uid for uid, state in list(login_states.items())
-            if state.get("step") not in ("CODE", "CODE_VERIFYING", "QR", "QR_PASSWORD", "QR_VERIFYING")
-            and now - state.get("timestamp", 0) > 300
+            if now - state.get("timestamp", 0) > 300
         ]
         for uid in expired_logins:
             state = login_states.pop(uid, None)
@@ -711,7 +710,7 @@ async def _handle_telethon_download(
                         duration=dur, width=w, height=h,
                         supports_streaming=True,
                     ))
-                elif ext in (".mp3", ".m4a", ".flac", ".wav"):
+                elif ext in (".mp3", ".m4a", ".flac"):
                     dur = int(getattr(m.file, "duration", 0) or 0)
                     perf = getattr(m.file, "performer", "") or ""
                     tit = getattr(m.file, "title", "") or ""
@@ -913,7 +912,6 @@ async def _handle_telethon_download(
                         "path": part_path, "caption": part_cap,
                         "file_name": part_fn, "progress_args": (status, f"📤 Uploading part {i}/{total_parts}"),
                         "duration": p_dur, "width": p_w, "height": p_h, "thumb": None,
-                        "wav_part": True,
                     }
                     await update_status(status, f"📤 Uploading part {i}/{total_parts}...")
 
@@ -1644,7 +1642,7 @@ async def download_handler(
                             duration=dur, width=w, height=h,
                             supports_streaming=True,
                         ))
-                    elif ext in (".mp3", ".m4a", ".flac", ".wav"):
+                    elif ext in (".mp3", ".m4a", ".flac"):
                         dur       = getattr(getattr(m, "audio", None), "duration",  0)  or 0
                         performer = getattr(getattr(m, "audio", None), "performer", "") or ""
                         atitle    = getattr(getattr(m, "audio", None), "title",     "") or ""
@@ -1857,7 +1855,6 @@ async def download_handler(
                                     "width":         p_w,
                                     "height":        p_h,
                                     "thumb":         part_thumb,
-                                    "wav_part":      True,
                                 }
                                 await update_status(status, f"📤 Uploading part {i}/{total_parts}...")
 
@@ -2058,7 +2055,6 @@ async def help_command(client, message):
 
             "👤 **Account**\n"
             "/login — connect your Telegram account (needed for private links)\n"
-            "/qrlogin — connect by scanning a QR code\n"
             "/logout — disconnect your account\n\n"
 
             "🤖 **Upload Bot**\n"
@@ -2100,14 +2096,10 @@ async def help_command(client, message):
 
             "👤 **Account**\n"
             "/login — connect your Telegram account\n"
-            "/qrlogin — connect by scanning a QR code\n"
             "/logout — disconnect your account\n\n"
 
             "📊 **Quota**\n"
             "Free plan: 2 files/day · 5 files/month\n\n"
-
-            "💬 **Support**\n"
-            "Use the Owner or Support Bot buttons below to ask a question.\n\n"
 
             "/cancel — stop an active download\n\n"
 
@@ -2117,8 +2109,8 @@ async def help_command(client, message):
     await message.reply(
         text,
         reply_markup=InlineKeyboardMarkup([
-            *([[InlineKeyboardButton("👤 Owner", url=_bot_config.OWNER_LINK)]] if _bot_config.OWNER_LINK else []),
-            *([[InlineKeyboardButton("💬 Support Bot", url=_support_link())]] if _support_link() else []),
+            [InlineKeyboardButton("👑 Owner", url="https://t.me/Owner_wolfy")],
+            [InlineKeyboardButton("💬 Support", url=_support_link())],
         ]),
         link_preview_options=LinkPreviewOptions(is_disabled=True),
     )

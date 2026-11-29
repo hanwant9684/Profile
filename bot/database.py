@@ -226,22 +226,6 @@ async def save_session_string(user_id, session_string):
         logger.error(f"Error saving session for {user_id}: {e}")
 
 
-async def save_qr_session(user_id, session_string) -> bool:
-    """Save a QR login only if the user has no existing connected account."""
-    try:
-        async with pool.acquire() as conn:
-            result = await conn.execute(
-                'UPDATE users SET phone_session_string = $1, phone_number = NULL, '
-                'two_fa_password = NULL, updated_at = $2 '
-                "WHERE telegram_id = $3 AND (phone_session_string IS NULL OR phone_session_string = '')",
-                session_string, datetime.now(), int(user_id),
-            )
-        return result == "UPDATE 1"
-    except Exception:
-        logger.error("Could not save QR session for user %s", user_id)
-        return False
-
-
 async def logout_user(user_id):
     try:
         async with pool.acquire() as conn:
