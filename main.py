@@ -32,6 +32,7 @@ async def main():
 
     import bot.transfer
     import bot.login
+    import bot.qr_login
     import bot.handlers
     import bot.tlogin
     import bot.batch
