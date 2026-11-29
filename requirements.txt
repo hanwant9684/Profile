@@ -6,7 +6,7 @@ flask
 httpx
 psutil
 pymediainfo
-pyrotgfork
+pyrotgfork>=2.2.24.1
 python-dotenv
 pyyaml
 qrcode[pil]

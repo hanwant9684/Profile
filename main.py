@@ -60,6 +60,10 @@ async def main():
     print("Starting bot...")
     await app.start()
 
+    # Recover Stars charges when a successful-payment update was missed.
+    from bot.payments import reconcile_stars
+    asyncio.create_task(reconcile_stars())
+
     # Auto-detect bot username so all t.me/ links are always correct
     import bot.config as _cfg
     try:
